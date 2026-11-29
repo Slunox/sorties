@@ -10,6 +10,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="preload" href="data/releases.json" as="fetch" crossorigin>
 </head>
 <body>
   <header class="top">
@@ -37,6 +38,7 @@
     </div>
   </header>
 
+  <p id="stale" class="stale" role="status" hidden></p>
   <main id="list"><p class="empty">Chargement des sorties…</p></main>
 
   <footer>

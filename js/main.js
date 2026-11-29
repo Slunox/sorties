@@ -22,7 +22,8 @@ const POSTER = 'https://image.tmdb.org/t/p/w185';
 // ---------- Données ----------
 async function loadData() {
   try {
-    const res = await fetch('data/releases.json', { cache: 'no-cache' });
+    // Même requête que le <link rel="preload"> de la page, pour en reprendre le téléchargement.
+    const res = await fetch('data/releases.json');
     if (!res.ok) throw new Error(res.status);
     data = await res.json();
   } catch {
@@ -88,7 +89,7 @@ function card(it) {
   const isOpen = open === it.id;
   return `<article class="card${isOpen ? ' open' : ''}" data-id="${esc(it.id)}">
     <button class="main" data-toggle aria-expanded="${isOpen}">
-      ${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="noimg">${it.kind === 'film' ? '🎬' : '📺'}</span>`}
+      ${img ? `<img src="${esc(img)}" alt="" loading="lazy" crossorigin="anonymous">` : `<span class="noimg">${it.kind === 'film' ? '🎬' : '📺'}</span>`}
       <span class="txt">
         <span class="badge" style="--c:${p.color}">${esc(p.label)}</span>
         <strong>${esc(it.title)}</strong>
@@ -123,6 +124,10 @@ function render() {
   $('#count').textContent = `${items.length} sortie${items.length > 1 ? 's' : ''}`;
   const when = new Date(data.generated).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
   $('#updated').textContent = `Mis à jour le ${when}`;
+  // La mise à jour de la nuit a échoué plusieurs fois : on le dit plutôt que de montrer une liste périmée sans prévenir.
+  const stale = Date.now() - new Date(data.generated) > 2 * 864e5;
+  $('#stale').hidden = !stale;
+  if (stale) $('#stale').textContent = `Sorties du ${when}, pas à jour : de nouvelles sorties peuvent manquer.`;
 }
 
 function refreshCard(id) {
@@ -169,7 +174,8 @@ async function onAdd(it) {
     toast(e.message || 'Échec de l’ajout', true);
   } finally {
     busy.delete(it.id);
-    refreshCard(it.id);
+    // « Seulement les sorties ajoutées » : une sortie retirée quitte la liste.
+    if (filters.onlyAdded && !added[it.id]) render(); else refreshCard(it.id);
     renderAccount();
   }
 }
@@ -221,7 +227,13 @@ document.addEventListener('click', e => {
     else { const prev = open; open = open === id ? null : id; if (prev) refreshCard(prev); refreshCard(id); }
   }
 });
-$('#q').addEventListener('input', e => { filters.q = e.target.value; render(); });
+// Recherche : la liste est redessinée une fois la frappe posée, pas à chaque lettre.
+let searchTimer;
+$('#q').addEventListener('input', e => {
+  filters.q = e.target.value;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(render, 150);
+});
 $('#onlyAdded').addEventListener('change', e => setFilters({ onlyAdded: e.target.checked }));
 
 renderAccount();

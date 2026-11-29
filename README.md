@@ -37,7 +37,7 @@ GOOGLE.md                Mise en place de la connexion Google Agenda
 Mettre la clé TMDB dans un fichier `.env` (jamais versionné) : `TMDB_API_KEY=...`
 
 ```
-node scripts/build-data.mjs     # met à jour les sorties (environ 1 minute)
+node scripts/build-data.mjs     # met à jour les sorties (environ 2 minutes)
 node scripts/serve.mjs          # http://localhost:8080
 ```
 
