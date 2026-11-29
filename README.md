@@ -1,0 +1,51 @@
+# Sorties
+
+Appli web (PWA) qui liste les prochaines sorties films et séries en France — cinéma, Netflix, Prime Video,
+Disney+, Canal+, Apple TV, HBO Max, Paramount+, chaînes de télé — avec des filtres, et qui les ajoute à
+Google Agenda dans un agenda dédié.
+
+## Fonctionnement
+
+Les sorties ne sont pas demandées par chaque visiteur : un script les rassemble chaque nuit dans
+`data/releases.json` (90 jours à venir), que l'appli lit. La clé TMDB reste ainsi secrète, et l'appli
+s'ouvre instantanément, même hors ligne.
+
+- **Films au cinéma** : TMDB, sorties en salle en France.
+- **Films en streaming** : TMDB, sorties « digitales » en France, avec leur plateforme.
+- **Séries** : nouvelles séries et nouvelles saisons, TMDB complété par le programme TVmaze.
+
+## Organisation du code
+
+```
+index.html               Structure de la page
+css/style.css            Styles (sombre, ou clair selon le réglage de l'appareil)
+js/main.js               Point d'entrée : filtres, liste, boutons « Ajouter »
+js/platforms.js          Plateformes suivies : libellé, couleur, reconnaissance des noms (partagé avec le script)
+js/calendar.js           Google Agenda : connexion, agenda dédié, ajout et retrait (ou lien prérempli)
+js/config.js             Réglages : identifiant OAuth Google, nom de l'agenda
+js/util.js               Petites fonctions sans dépendance
+sw.js                    Service worker (mode hors ligne)
+data/releases.json       Les sorties, régénérées chaque nuit
+scripts/build-data.mjs   Préparation de data/releases.json depuis TMDB et TVmaze
+scripts/serve.mjs        Serveur local pour essayer l'appli
+.github/workflows/data.yml  Mise à jour nocturne des sorties
+GOOGLE.md                Mise en place de la connexion Google Agenda
+```
+
+## En local
+
+Mettre la clé TMDB dans un fichier `.env` (jamais versionné) : `TMDB_API_KEY=...`
+
+```
+node scripts/build-data.mjs     # met à jour les sorties (environ 1 minute)
+node scripts/serve.mjs          # http://localhost:8080
+```
+
+## Mise en ligne (GitHub Pages)
+
+1. Pousser le dépôt sur GitHub, activer Pages (branche `main`, dossier racine).
+2. Ajouter le secret `TMDB_API_KEY` (Settings > Secrets and variables > Actions).
+3. Pour la connexion Google Agenda : voir [GOOGLE.md](GOOGLE.md).
+
+Données [TMDB](https://www.themoviedb.org/) et [TVmaze](https://www.tvmaze.com/). Cette appli utilise
+l'API TMDB sans être approuvée ni certifiée par TMDB.

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sorties</title>
+  <meta name="description" content="Les prochaines sorties films et séries en France : cinéma, Netflix, Prime Video, Disney+… à ajouter à Google Agenda.">
+  <meta name="theme-color" content="#101218">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="bar">
+      <h1><img src="icon.svg" alt="" width="28" height="28">Sorties</h1>
+      <button id="account" class="account" hidden></button>
+    </div>
+    <div class="filters">
+      <input id="q" type="search" placeholder="Rechercher un titre" autocomplete="off" aria-label="Rechercher un titre">
+      <div class="row">
+        <div id="type" class="seg" role="group" aria-label="Type"></div>
+        <div id="days" class="seg" role="group" aria-label="Période"></div>
+      </div>
+      <div id="platforms" class="chips scroll" role="group" aria-label="Plateformes"></div>
+      <div class="row">
+        <button id="more" class="link">Filtres</button>
+        <button id="reset" class="link" hidden>Tout réinitialiser</button>
+        <span id="count" class="count"></span>
+      </div>
+      <div id="panel" hidden>
+        <div id="genres" class="chips" role="group" aria-label="Genres"></div>
+        <label class="check"><input id="onlyAdded" type="checkbox"> Seulement les sorties ajoutées à l’agenda</label>
+      </div>
+    </div>
+  </header>
+
+  <main id="list"><p class="empty">Chargement des sorties…</p></main>
+
+  <footer>
+    <p id="updated"></p>
+    <p>Données <a href="https://www.themoviedb.org/" target="_blank" rel="noopener">TMDB</a> et <a href="https://www.tvmaze.com/" target="_blank" rel="noopener">TVmaze</a>. Cette appli utilise l’API TMDB sans être approuvée ni certifiée par TMDB.</p>
+  </footer>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

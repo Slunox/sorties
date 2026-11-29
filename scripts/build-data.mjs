@@ -1,0 +1,251 @@
+// Prépare data/releases.json : les sorties des 90 prochains jours en France.
+//   node scripts/build-data.mjs
+// La clé TMDB vient de la variable d'environnement TMDB_API_KEY, ou du fichier .env (jamais versionné).
+// Lancé chaque nuit par GitHub Actions (.github/workflows/data.yml).
+//
+// Sources :
+//  - Films au cinéma : TMDB, sorties en salle en France (types 2 et 3).
+//  - Films en streaming : TMDB, sorties « digitales » en France (type 4) ; la plateforme est dans la note
+//    de la date de sortie (« Netflix », « Canal+ »…) ou, à défaut, dans les plateformes d'abonnement.
+//  - Séries : TMDB (séries des plateformes et chaînes suivies dont une saison commence dans la période)
+//    complété par TVmaze (programme des plateformes jour par jour), pour les saisons que TMDB n'a pas datées.
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { platformOf } from '../js/platforms.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const DAYS = 90;
+
+function apiKey() {
+  if (process.env.TMDB_API_KEY) return process.env.TMDB_API_KEY;
+  try {
+    const m = readFileSync(join(ROOT, '.env'), 'utf8').match(/^TMDB_API_KEY=(.+)$/m);
+    if (m) return m[1].trim();
+  } catch { /* pas de .env */ }
+  throw new Error('TMDB_API_KEY manquante (variable d’environnement ou fichier .env)');
+}
+const KEY = apiKey();
+
+// ---------- Dates (en heure de Paris) ----------
+const parisToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
+const addDays = (d, n) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const FROM = parisToday();
+const TO = addDays(FROM, DAYS);
+const inRange = d => !!d && d >= FROM && d <= TO;
+
+// ---------- Réseau ----------
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function getJSON(url, tries = 4) {
+  for (let i = 0; ; i++) {
+    const res = await fetch(url);
+    if (res.ok) return res.json();
+    if (res.status === 404) return null;
+    if (i >= tries || ![429, 500, 502, 503, 504].includes(res.status)) throw new Error(`${res.status} ${url.replace(KEY, '***')}`);
+    await sleep(1000 * (i + 1) * (res.status === 429 ? 3 : 1));
+  }
+}
+const tmdb = (path, params = {}) => {
+  const q = new URLSearchParams({ api_key: KEY, language: 'fr-FR', ...params });
+  return getJSON(`https://api.themoviedb.org/3${path}?${q}`);
+};
+// TVmaze : 20 appels par 10 secondes au maximum.
+let lastMaze = 0;
+async function tvmaze(path) {
+  const wait = lastMaze + 550 - Date.now();
+  if (wait > 0) await sleep(wait);
+  lastMaze = Date.now();
+  return getJSON(`https://api.tvmaze.com${path}`);
+}
+// Exécute fn sur chaque élément, `n` à la fois.
+async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: n }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); }
+  }));
+  return out;
+}
+async function discoverAll(path, params, maxPages) {
+  const first = await tmdb(path, { ...params, page: 1 });
+  const pages = Math.min(first.total_pages, maxPages);
+  const rest = await pool(Array.from({ length: pages - 1 }, (_, i) => i + 2), 4, p => tmdb(path, { ...params, page: p }));
+  return [first, ...rest].flatMap(r => r.results);
+}
+
+// ---------- Genres : un seul jeu de genres en français pour films et séries ----------
+const GENRE_SPLIT = {
+  'Action & Adventure': ['Action', 'Aventure'],
+  'Science-Fiction & Fantastique': ['Science-Fiction', 'Fantastique'],
+  'War & Politics': ['Guerre'],
+  'Kids': ['Jeunesse'],
+  'Reality': ['Téléréalité'],
+  'Soap': [], 'Talk': [], 'News': [], 'Téléfilm': [],
+};
+const MAZE_GENRES = {
+  Action: 'Action', Adventure: 'Aventure', Anime: 'Animation', Children: 'Jeunesse', Comedy: 'Comédie',
+  Crime: 'Crime', Drama: 'Drame', Espionage: 'Thriller', Family: 'Familial', Fantasy: 'Fantastique',
+  History: 'Histoire', Horror: 'Horreur', Music: 'Musique', Mystery: 'Mystère', Romance: 'Romance',
+  'Science-Fiction': 'Science-Fiction', Supernatural: 'Fantastique', Thriller: 'Thriller', War: 'Guerre', Western: 'Western',
+};
+const genresOf = list => [...new Set((list || []).flatMap(g => GENRE_SPLIT[g.name] ?? [g.name]))];
+
+// Titre et résumé : le français, sinon l'anglais, sinon l'original. TMDB donne l'original quand il n'a pas
+// de traduction française, ce qui fait des titres en thaï ou en hindi : on passe alors par l'anglais.
+const LATIN = /^[\p{Script=Latin}\p{N}\p{P}\p{S}\s]+$/u;
+function texts(x, nameKey) {
+  const tr = x.translations?.translations || [];
+  const en = tr.find(t => t.iso_639_1 === 'en')?.data || {};
+  let title = x[nameKey];
+  if (!LATIN.test(title) && en[nameKey] && LATIN.test(en[nameKey])) title = en[nameKey];
+  return { title, overview: x.overview || en.overview || '' };
+}
+const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
+
+const clip = (s, n = 450) => {
+  s = (s || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  return s.length > n ? s.slice(0, n).replace(/\s+\S*$/, '') + '…' : s;
+};
+
+// ---------- Films ----------
+async function movies() {
+  const range = { region: 'FR', 'release_date.gte': FROM, 'release_date.lte': TO, sort_by: 'popularity.desc' };
+  const [cine, digital] = await Promise.all([
+    discoverAll('/discover/movie', { ...range, with_release_type: '2|3' }, 15),
+    discoverAll('/discover/movie', { ...range, with_release_type: '4' }, 8),
+  ]);
+  const ids = [...new Set([...cine, ...digital].map(m => m.id))];
+  const details = await pool(ids, 8, id => tmdb(`/movie/${id}`, { append_to_response: 'release_dates,watch/providers,translations' }));
+  const items = [];
+  for (const m of details) {
+    if (!m) continue;
+    const fr = m.release_dates?.results.find(r => r.iso_3166_1 === 'FR')?.release_dates || [];
+    const { title, overview } = texts(m, 'title');
+    const base = {
+      kind: 'film', title, original: m.original_title !== title ? m.original_title : undefined,
+      genres: genresOf(m.genres), overview: clip(overview), poster: m.poster_path || undefined,
+      popularity: Math.round(m.popularity * 10) / 10, url: `https://www.themoviedb.org/movie/${m.id}`,
+      runtime: m.runtime || undefined,
+    };
+    // Au cinéma : la première date en salle de la période (une sortie d'avant la période n'en est pas une).
+    const theatrical = fr.filter(r => r.type === 2 || r.type === 3).map(r => r.release_date.slice(0, 10)).sort();
+    // Les séances confidentielles (ni affiche ni notoriété) sont laissées de côté.
+    const obscure = !m.poster_path || m.popularity < 0.5;
+    if (theatrical.length && inRange(theatrical[0]) && !obscure) {
+      items.push({ ...base, id: `m${m.id}-cinema`, date: theatrical[0], platform: 'cinema', label: 'Au cinéma' });
+    }
+    // En streaming : la note de la date dit souvent où (« Netflix ») ; sinon, les plateformes d'abonnement.
+    const flat = (m['watch/providers']?.results?.FR?.flatrate || []).map(p => platformOf(p.provider_name)).find(Boolean);
+    const seen = new Set();
+    for (const r of fr.filter(r => r.type === 4)) {
+      const date = r.release_date.slice(0, 10);
+      const platform = platformOf(r.note) || flat;
+      if (!inRange(date) || !platform || platform === 'tv' || seen.has(platform)) continue;
+      seen.add(platform);
+      items.push({ ...base, id: `m${m.id}-${platform}`, date, platform, label: 'Film' });
+    }
+  }
+  return items;
+}
+
+// ---------- Séries ----------
+// Réseaux TMDB suivis : Netflix, Prime Video, Disney+, Apple TV, Canal+, HBO, HBO Max, Paramount+, TF1, France 2, M6, ARTE.
+const TMDB_NETWORKS = '213|1024|2739|2552|285|49|3186|4330|290|361|712|1628';
+const SKIP_TV_GENRES = new Set([10763, 10767, 10766]); // Info, talk-show, feuilleton quotidien
+
+function seasonLabel(n) { return n === 1 ? 'Nouvelle série' : `Saison ${n}`; }
+function showPlatform(show) {
+  for (const n of show.networks || []) { const p = platformOf(n.name); if (p) return { platform: p, network: n.name }; }
+  return null;
+}
+function seriesItem(show, season, date, platform, network) {
+  const { title, overview } = texts(show, 'name');
+  return {
+    id: `t${show.id}-s${season}`, kind: 'serie', title,
+    original: show.original_name !== title ? show.original_name : undefined,
+    date, platform, network: platform === 'tv' ? network : undefined, season, label: seasonLabel(season),
+    genres: genresOf(show.genres), overview: clip(overview), poster: show.poster_path || undefined,
+    popularity: Math.round(show.popularity * 10) / 10, url: `https://www.themoviedb.org/tv/${show.id}`,
+  };
+}
+
+async function series() {
+  const found = await discoverAll('/discover/tv', {
+    with_networks: TMDB_NETWORKS, 'air_date.gte': FROM, 'air_date.lte': TO, sort_by: 'popularity.desc',
+  }, 15);
+  const shows = new Map(); // id TMDB -> détails
+  const details = await pool([...new Set(found.map(s => s.id))], 8, id => tmdb(`/tv/${id}`, { append_to_response: 'translations' }));
+  const items = new Map();
+  for (const show of details) {
+    if (!show || show.genres.some(g => SKIP_TV_GENRES.has(g.id))) continue;
+    shows.set(show.id, show);
+    const where = showPlatform(show);
+    if (!where) continue;
+    for (const s of show.seasons || []) {
+      if (s.season_number > 0 && inRange(s.air_date)) {
+        const it = seriesItem(show, s.season_number, s.air_date, where.platform, where.network);
+        items.set(it.id, it);
+      }
+    }
+  }
+
+  // TVmaze : premiers épisodes de saison sur les plateformes, jour par jour.
+  const days = Array.from({ length: DAYS + 1 }, (_, i) => addDays(FROM, i));
+  const premieres = [];
+  for (const day of days) {
+    const list = (await tvmaze(`/schedule/web?date=${day}`)) || [];
+    for (const e of list) {
+      const sh = e._embedded?.show;
+      if (!sh || e.number !== 1 || !['Scripted', 'Animation', 'Documentary', 'Reality'].includes(sh.type)) continue;
+      const platform = platformOf(sh.webChannel?.name || sh.network?.name);
+      if (!platform || platform === 'tv') continue;
+      premieres.push({ e, sh, platform, date: e.airdate || day });
+    }
+  }
+  const unique = [...new Map(premieres.map(p => [`${p.sh.id}-${p.e.season}`, p])).values()];
+  // Même série, même plateforme, à moins de trois semaines : c'est la même sortie (dates qui diffèrent d'un jour
+  // entre les deux sources, ou titre que TMDB n'a pas su relier).
+  const near = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) < 864e5 * 21;
+  const already = (pred, date) => [...items.values()].some(it => pred(it) && near(it.date, date));
+  await pool(unique, 4, async ({ e, sh, platform, date }) => {
+    if (already(it => it.platform === platform && (norm(it.title) === norm(sh.name) || norm(it.original) === norm(sh.name)), date)) return;
+    // Retrouve la série dans TMDB pour le titre et le résumé en français.
+    let id = null;
+    for (const [src, val] of [['imdb_id', sh.externals?.imdb], ['tvdb_id', sh.externals?.thetvdb]]) {
+      if (!val || id) continue;
+      const f = await tmdb(`/find/${val}`, { external_source: src });
+      id = f?.tv_results?.[0]?.id ?? null;
+    }
+    if (id) {
+      // Une saison « 2026 » chez TVmaze n'a pas de sens pour TMDB : on la garde seulement si TMDB n'a rien.
+      if (already(it => it.id.startsWith(`t${id}-s`), date)) return;
+      const show = shows.get(id) || await tmdb(`/tv/${id}`, { append_to_response: 'translations' });
+      if (show && !show.genres.some(g => SKIP_TV_GENRES.has(g.id))) {
+        const season = e.season > 1900 ? (show.seasons?.filter(s => s.season_number > 0).length || 1) : e.season;
+        const it = seriesItem(show, season, date, platform);
+        if (!items.has(it.id)) items.set(it.id, it);
+        return;
+      }
+    }
+    const it = {
+      id: `z${sh.id}-s${e.season}`, kind: 'serie', title: sh.name, date, platform,
+      season: e.season, label: e.season > 1900 ? 'Nouvelle saison' : seasonLabel(e.season),
+      genres: [...new Set(sh.genres.map(g => MAZE_GENRES[g]).filter(Boolean))], overview: clip(sh.summary),
+      posterUrl: sh.image?.medium || undefined, popularity: 0, url: sh.url,
+    };
+    items.set(it.id, it);
+  });
+  return [...items.values()];
+}
+
+// ---------- Assemblage ----------
+const t0 = Date.now();
+const [films, shows] = await Promise.all([movies(), series()]);
+const items = [...films, ...shows]
+  .sort((a, b) => a.date.localeCompare(b.date) || b.popularity - a.popularity);
+const out = { generated: new Date().toISOString(), from: FROM, to: TO, items };
+mkdirSync(join(ROOT, 'data'), { recursive: true });
+writeFileSync(join(ROOT, 'data', 'releases.json'), JSON.stringify(out));
+const count = k => items.filter(i => i.platform === k).length;
+console.log(`${items.length} sorties du ${FROM} au ${TO} (${films.length} films, ${shows.length} séries) en ${Math.round((Date.now() - t0) / 1000)} s`);
+console.log(['cinema', 'netflix', 'prime', 'disney', 'canal', 'apple', 'hbo', 'paramount', 'tv'].map(k => `${k} ${count(k)}`).join(' · '));
