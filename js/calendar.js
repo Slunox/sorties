@@ -222,7 +222,8 @@ export async function listAdded({ silent = false } = {}) {
   try { return await readAdded(); } finally { quiet = false; }
 }
 async function readAdded() {
-  const timeMin = encodeURIComponent(new Date(Date.now() - 864e5 * 30).toISOString());
+  // Les sorties « déjà sorties » remontent jusqu'à 90 jours.
+  const timeMin = encodeURIComponent(new Date(Date.now() - 864e5 * 100).toISOString());
   const out = {};
   for (const e of await allEvents(await calendarId(), `&timeMin=${timeMin}`)) {
     const id = e.extendedProperties?.private?.sortiesId;

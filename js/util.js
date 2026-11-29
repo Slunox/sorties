@@ -20,6 +20,7 @@ export function dayTitle(iso) {
   const t = today();
   if (iso === t) return 'Aujourd’hui';
   if (iso === addDays(t, 1)) return 'Demain';
+  if (iso === addDays(t, -1)) return 'Hier';
   const s = DAY_FMT.format(new Date(iso + 'T12:00:00'));
   return s.charAt(0).toUpperCase() + s.slice(1);
 }

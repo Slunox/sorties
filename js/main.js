@@ -8,8 +8,9 @@ const $ = sel => document.querySelector(sel);
 const K_FILTERS = 'sorties.filters';
 const K_ADDED = 'sorties.added';
 
-const DEFAULT_FILTERS = { type: 'all', days: 30, platforms: [], genres: [], q: '', onlyAdded: false };
-let filters = { ...DEFAULT_FILTERS, ...load(K_FILTERS, {}), q: '' };
+// when : 'upcoming' (à venir) ou 'past' (déjà sortis). Non mémorisé : l'appli s'ouvre toujours sur « À venir ».
+const DEFAULT_FILTERS = { type: 'all', when: 'upcoming', days: 30, platforms: [], genres: [], q: '', onlyAdded: false };
+let filters = { ...DEFAULT_FILTERS, ...load(K_FILTERS, {}), q: '', when: 'upcoming' };
 // Sorties ajoutées : id de la sortie -> id de l'événement Google (ou 'link' en mode sans connexion).
 let added = load(K_ADDED, {});
 let data = null;
@@ -33,10 +34,12 @@ async function loadData() {
 }
 
 function visibleItems() {
-  const from = today();
-  const to = addDays(from, filters.days);
+  const t = today();
+  const past = filters.when === 'past';
+  const from = past ? addDays(t, -filters.days) : t;
+  const to = past ? addDays(t, -1) : addDays(t, filters.days);
   const q = fold(filters.q.trim());
-  return data.items.filter(it =>
+  const list = data.items.filter(it =>
     it.date >= from && it.date <= to &&
     (filters.type === 'all' || it.kind === filters.type) &&
     (!filters.platforms.length || filters.platforms.includes(it.platform)) &&
@@ -44,12 +47,16 @@ function visibleItems() {
     (!filters.onlyAdded || added[it.id]) &&
     (!q || fold(it.title).includes(q) || fold(it.original).includes(q))
   );
+  // Déjà sortis : du plus récent au plus ancien (les plus connus d'abord dans chaque journée, comme à venir).
+  return past ? list.sort((a, b) => b.date.localeCompare(a.date) || b.popularity - a.popularity) : list;
 }
 
 // ---------- Filtres ----------
 function renderFilters() {
   $('#type').innerHTML = [['all', 'Tout'], ['film', 'Films'], ['serie', 'Séries']]
     .map(([v, l]) => `<button data-type="${v}" aria-pressed="${filters.type === v}">${l}</button>`).join('');
+  $('#when').innerHTML = [['upcoming', 'À venir'], ['past', 'Déjà sortis']]
+    .map(([v, l]) => `<button data-when="${v}" aria-pressed="${filters.when === v}">${l}</button>`).join('');
   $('#days').innerHTML = [[7, '7 jours'], [30, '1 mois'], [90, '3 mois']]
     .map(([v, l]) => `<button data-days="${v}" aria-pressed="${filters.days === v}">${l}</button>`).join('');
   $('#platforms').innerHTML = PLATFORMS
@@ -66,7 +73,7 @@ function renderFilters() {
 
 function setFilters(patch) {
   filters = { ...filters, ...patch };
-  save(K_FILTERS, { ...filters, q: '' });
+  save(K_FILTERS, { ...filters, q: '', when: undefined });
   renderFilters();
   render();
 }
@@ -194,6 +201,7 @@ document.addEventListener('click', e => {
   const t = e.target.closest('button');
   if (!t) return;
   if (t.dataset.type) setFilters({ type: t.dataset.type });
+  else if (t.dataset.when) { setFilters({ when: t.dataset.when }); window.scrollTo(0, 0); }
   else if (t.dataset.days) setFilters({ days: +t.dataset.days });
   else if (t.dataset.platform) setFilters({ platforms: toggle(filters.platforms, t.dataset.platform) });
   else if (t.dataset.genre) setFilters({ genres: toggle(filters.genres, t.dataset.genre) });

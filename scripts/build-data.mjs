@@ -1,4 +1,4 @@
-// Prépare data/releases.json : les sorties des 90 prochains jours en France.
+// Prépare data/releases.json : les sorties en France, des 90 derniers jours aux 90 prochains.
 //   node scripts/build-data.mjs
 // La clé TMDB vient de la variable d'environnement TMDB_API_KEY, ou du fichier .env (jamais versionné).
 // Lancé chaque nuit par GitHub Actions (.github/workflows/data.yml).
@@ -15,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { platformOf } from '../js/platforms.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const DAYS = 90;
+const DAYS = 90; // jours à venir
+const PAST = 90; // jours déjà passés (« Déjà sortis »)
 
 function apiKey() {
   if (process.env.TMDB_API_KEY) return process.env.TMDB_API_KEY;
@@ -30,8 +31,10 @@ const KEY = apiKey();
 // ---------- Dates (en heure de Paris) ----------
 const parisToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
 const addDays = (d, n) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
-const FROM = parisToday();
-const TO = addDays(FROM, DAYS);
+const TODAY = parisToday();
+const FROM = addDays(TODAY, -PAST);
+const TO = addDays(TODAY, DAYS);
+const PERIODS = [[FROM, addDays(TODAY, -1)], [TODAY, TO]];
 const inRange = d => !!d && d >= FROM && d <= TO;
 
 // ---------- Réseau ----------
@@ -109,12 +112,16 @@ const clip = (s, n = 450) => {
 
 // ---------- Films ----------
 async function movies() {
-  const range = { region: 'FR', 'release_date.gte': FROM, 'release_date.lte': TO, sort_by: 'popularity.desc' };
-  const [cine, digital] = await Promise.all([
-    discoverAll('/discover/movie', { ...range, with_release_type: '2|3' }, 15),
-    discoverAll('/discover/movie', { ...range, with_release_type: '4' }, 8),
-  ]);
-  const ids = [...new Set([...cine, ...digital].map(m => m.id))];
+  // Passé et à venir demandés séparément : chacun a son plafond de pages, et les sorties passées
+  // (plus connues) ne prennent pas la place des prochaines.
+  const lists = await Promise.all(PERIODS.flatMap(([gte, lte]) => {
+    const range = { region: 'FR', 'release_date.gte': gte, 'release_date.lte': lte, sort_by: 'popularity.desc' };
+    return [
+      discoverAll('/discover/movie', { ...range, with_release_type: '2|3' }, 15),
+      discoverAll('/discover/movie', { ...range, with_release_type: '4' }, 8),
+    ];
+  }));
+  const ids = [...new Set(lists.flat().map(m => m.id))];
   const details = await pool(ids, 8, id => tmdb(`/movie/${id}`, { append_to_response: 'release_dates,watch/providers,translations' }));
   const items = [];
   for (const m of details) {
@@ -170,9 +177,9 @@ function seriesItem(show, season, date, platform, network) {
 }
 
 async function series() {
-  const found = await discoverAll('/discover/tv', {
-    with_networks: TMDB_NETWORKS, 'air_date.gte': FROM, 'air_date.lte': TO, sort_by: 'popularity.desc',
-  }, 15);
+  const found = (await Promise.all(PERIODS.map(([gte, lte]) => discoverAll('/discover/tv', {
+    with_networks: TMDB_NETWORKS, 'air_date.gte': gte, 'air_date.lte': lte, sort_by: 'popularity.desc',
+  }, 15)))).flat();
   const shows = new Map(); // id TMDB -> détails
   const details = await pool([...new Set(found.map(s => s.id))], 8, id => tmdb(`/tv/${id}`, { append_to_response: 'translations' }));
   const items = new Map();
@@ -190,7 +197,7 @@ async function series() {
   }
 
   // TVmaze : premiers épisodes de saison sur les plateformes, jour par jour.
-  const days = Array.from({ length: DAYS + 1 }, (_, i) => addDays(FROM, i));
+  const days = Array.from({ length: PAST + DAYS + 1 }, (_, i) => addDays(FROM, i));
   const premieres = [];
   for (const day of days) {
     const list = (await tvmaze(`/schedule/web?date=${day}`)) || [];

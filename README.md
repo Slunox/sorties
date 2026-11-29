@@ -7,7 +7,7 @@ Google Agenda dans un agenda dédié.
 ## Fonctionnement
 
 Les sorties ne sont pas demandées par chaque visiteur : un script les rassemble chaque nuit dans
-`data/releases.json` (90 jours à venir), que l'appli lit. La clé TMDB reste ainsi secrète, et l'appli
+`data/releases.json` (des 90 derniers jours aux 90 prochains), que l’appli lit. La clé TMDB reste ainsi secrète, et l'appli
 s'ouvre instantanément, même hors ligne.
 
 - **Films au cinéma** : TMDB, sorties en salle en France.
@@ -25,7 +25,7 @@ js/calendar.js           Google Agenda : connexion, agenda dédié, ajout et ret
 js/config.js             Réglages : identifiant OAuth Google, nom de l'agenda
 js/util.js               Petites fonctions sans dépendance
 sw.js                    Service worker (mode hors ligne)
-data/releases.json       Les sorties, régénérées chaque nuit
+data/releases.json       Les sorties (90 jours passés et 90 à venir), régénérées chaque nuit
 scripts/build-data.mjs   Préparation de data/releases.json depuis TMDB et TVmaze
 scripts/serve.mjs        Serveur local pour essayer l'appli
 .github/workflows/data.yml  Mise à jour nocturne des sorties
