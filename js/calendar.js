@@ -37,6 +37,11 @@ export function preload() {
   return gisReady;
 }
 
+let onConnect = null;
+let announced = false;
+// fn est appelée à la première connexion de la visite.
+export function whenConnected(fn) { onConnect = fn; }
+
 export const isConnected = () => !!token && Date.now() < tokenExp - 60000;
 export const hasConsented = () => load(K_CONSENT, false);
 
@@ -57,6 +62,8 @@ export async function connect() {
         tokenExp = Date.now() + r.expires_in * 1000;
         save(K_CONSENT, true);
         resolve(token);
+        // Première connexion de la visite : l'appli relit ce qui est déjà dans l'agenda.
+        if (!announced) { announced = true; setTimeout(() => onConnect?.(), 0); }
       },
       error_callback: e => reject(new Error(e.type === 'popup_closed' ? 'Fenêtre Google fermée' : 'Connexion Google impossible')),
     });
@@ -69,6 +76,7 @@ export function disconnect() {
   token = null;
   tokenExp = 0;
   checkedCal = null;
+  announced = false;
   save(K_CONSENT, false);
 }
 
@@ -139,6 +147,24 @@ export async function addEvent(item) {
     },
   });
   return ev.id;
+}
+
+// Sorties présentes dans l'agenda (id de la sortie -> id de l'événement), quel que soit l'appareil qui les a
+// ajoutées. Les événements supprimés à la main dans Google Agenda n'y sont plus.
+export async function listAdded() {
+  const cal = encodeURIComponent(await calendarId());
+  const timeMin = encodeURIComponent(new Date(Date.now() - 864e5 * 30).toISOString());
+  const out = {};
+  let page = '';
+  do {
+    const r = await api(`/calendars/${cal}/events?maxResults=2500&timeMin=${timeMin}${page ? '&pageToken=' + encodeURIComponent(page) : ''}`);
+    for (const e of r.items || []) {
+      const id = e.extendedProperties?.private?.sortiesId;
+      if (id) out[id] = e.id;
+    }
+    page = r.nextPageToken;
+  } while (page);
+  return out;
 }
 
 export async function removeEvent(eventId) {
