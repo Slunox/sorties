@@ -87,6 +87,8 @@ function card(it) {
   const state = busy.has(it.id) ? 'busy' : added[it.id] ? 'added' : '';
   const meta = [it.label, it.network, it.genres.slice(0, 2).join(', ')].filter(Boolean).map(esc).join(' · ');
   const isOpen = open === it.id;
+  // Où le voir maintenant, sans répéter la plateforme de la sortie elle-même.
+  const now = (it.now || []).filter(n => n !== p.label);
   return `<article class="card${isOpen ? ' open' : ''}" data-id="${esc(it.id)}">
     <button class="main" data-toggle aria-expanded="${isOpen}">
       ${img ? `<img src="${esc(img)}" alt="" loading="lazy" crossorigin="anonymous">` : `<span class="noimg">${it.kind === 'film' ? '🎬' : '📺'}</span>`}
@@ -102,7 +104,8 @@ function card(it) {
     ${isOpen ? `<div class="more">
       ${it.original ? `<p class="orig">${esc(it.original)}</p>` : ''}
       <p>${esc(it.overview || 'Pas encore de résumé.')}</p>
-      <p class="links">${it.runtime ? `${Math.floor(it.runtime / 60)} h ${String(it.runtime % 60).padStart(2, '0')} · ` : ''}<a href="${esc(it.url)}" target="_blank" rel="noopener">Voir la fiche</a></p>
+      ${now.length ? `<p class="now">Disponible sur ${now.map(esc).join(', ')}</p>` : ''}
+      <p class="links">${it.runtime ? `${Math.floor(it.runtime / 60)} h ${String(it.runtime % 60).padStart(2, '0')} · ` : ''}${it.trailer ? `<a href="https://www.youtube.com/watch?v=${encodeURIComponent(it.trailer)}" target="_blank" rel="noopener">▶ Bande-annonce</a> · ` : ''}<a href="${esc(it.url)}" target="_blank" rel="noopener">Voir la fiche</a></p>
     </div>` : ''}
   </article>`;
 }

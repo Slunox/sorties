@@ -12,7 +12,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { platformOf } from '../js/platforms.js';
+import { platformOf, PLATFORM } from '../js/platforms.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DAYS = 90; // jours à venir
@@ -122,7 +122,7 @@ async function movies() {
     ];
   }));
   const ids = [...new Set(lists.flat().map(m => m.id))];
-  const details = await pool(ids, 8, id => tmdb(`/movie/${id}`, { append_to_response: 'release_dates,watch/providers,translations' }));
+  const details = await pool(ids, 8, id => tmdb(`/movie/${id}`, { append_to_response: 'release_dates,watch/providers,translations,videos', include_video_language: 'fr,en' }));
   const items = [];
   for (const m of details) {
     if (!m) continue;
@@ -132,10 +132,14 @@ async function movies() {
       kind: 'film', title, original: m.original_title !== title ? m.original_title : undefined,
       genres: genresOf(m.genres), overview: clip(overview), poster: m.poster_path || undefined,
       popularity: Math.round(m.popularity * 10) / 10, url: `https://www.themoviedb.org/movie/${m.id}`,
-      runtime: m.runtime || undefined,
+      runtime: m.runtime || undefined, trailer: trailerOf(m),
+      now: nowOn(m['watch/providers']?.results?.FR),
     };
-    // Au cinéma : la première date en salle de la période (une sortie d'avant la période n'en est pas une).
-    const theatrical = fr.filter(r => r.type === 2 || r.type === 3).map(r => r.release_date.slice(0, 10)).sort();
+    // Au cinéma : la sortie nationale (type 3). Les sorties limitées (type 2 : avant-premières, festivals) ne
+    // comptent que s'il n'y a pas de sortie nationale ; sinon Astérix sortait 10 jours trop tôt.
+    // Une sortie d'avant la période n'en est pas une.
+    const dates = t => fr.filter(r => r.type === t).map(r => r.release_date.slice(0, 10)).sort();
+    const theatrical = dates(3).length ? dates(3) : dates(2);
     // Les séances confidentielles (ni affiche ni notoriété) sont laissées de côté.
     const obscure = !m.poster_path || m.popularity < 0.5;
     if (theatrical.length && inRange(theatrical[0]) && !obscure) {
@@ -153,6 +157,19 @@ async function movies() {
     }
   }
   return items;
+}
+
+// Bande-annonce YouTube : en français de préférence, officielle, bande-annonce plutôt que teaser.
+function trailerOf(x) {
+  const score = v => (v.type === 'Trailer' ? 4 : 0) + (v.iso_639_1 === 'fr' ? 2 : 0) + (v.official ? 1 : 0);
+  const best = (x.videos?.results || []).filter(v => v.site === 'YouTube' && ['Trailer', 'Teaser'].includes(v.type))
+    .sort((a, b) => score(b) - score(a))[0];
+  return best?.key;
+}
+// Où voir le film maintenant en France, avec un abonnement (« Netflix Standard with Ads » devient « Netflix »).
+function nowOn(fr) {
+  const names = (fr?.flatrate || []).map(p => { const k = platformOf(p.provider_name); return k && k !== 'tv' ? PLATFORM[k].label : p.provider_name; });
+  return names.length ? [...new Set(names)].slice(0, 5) : undefined;
 }
 
 // ---------- Séries ----------
@@ -173,6 +190,7 @@ function seriesItem(show, season, date, platform, network) {
     date, platform, network: platform === 'tv' ? network : undefined, season, label: seasonLabel(season),
     genres: genresOf(show.genres), overview: clip(overview), poster: show.poster_path || undefined,
     popularity: Math.round(show.popularity * 10) / 10, url: `https://www.themoviedb.org/tv/${show.id}`,
+    trailer: season === 1 ? trailerOf(show) : undefined,
   };
 }
 
@@ -181,7 +199,7 @@ async function series() {
     with_networks: TMDB_NETWORKS, 'air_date.gte': gte, 'air_date.lte': lte, sort_by: 'popularity.desc',
   }, 15)))).flat();
   const shows = new Map(); // id TMDB -> détails
-  const details = await pool([...new Set(found.map(s => s.id))], 8, id => tmdb(`/tv/${id}`, { append_to_response: 'translations' }));
+  const details = await pool([...new Set(found.map(s => s.id))], 8, id => tmdb(`/tv/${id}`, { append_to_response: 'translations,videos', include_video_language: 'fr,en' }));
   const items = new Map();
   for (const show of details) {
     if (!show || show.genres.some(g => SKIP_TV_GENRES.has(g.id))) continue;
@@ -226,7 +244,7 @@ async function series() {
     if (id) {
       // Une saison « 2026 » chez TVmaze n'a pas de sens pour TMDB : on la garde seulement si TMDB n'a rien.
       if (already(it => it.id.startsWith(`t${id}-s`), date)) return;
-      const show = shows.get(id) || await tmdb(`/tv/${id}`, { append_to_response: 'translations' });
+      const show = shows.get(id) || await tmdb(`/tv/${id}`, { append_to_response: 'translations,videos', include_video_language: 'fr,en' });
       if (show && !show.genres.some(g => SKIP_TV_GENRES.has(g.id))) {
         const season = e.season > 1900 ? (show.seasons?.filter(s => s.season_number > 0).length || 1) : e.season;
         const it = seriesItem(show, season, date, platform);

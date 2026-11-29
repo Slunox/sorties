@@ -125,6 +125,7 @@ h2 small { font-weight: 400; opacity: .7; margin-left: 4px; }
 .more { grid-column: 1 / -1; padding: 0 14px 12px; font-size: 14px; color: var(--fg2); }
 .more p { margin: 6px 0 0; }
 .more .orig { font-style: italic; }
+.more .now { color: var(--fg); font-weight: 600; }
 .links { font-size: 13px; }
 
 footer { color: var(--fg2); font-size: 12px; padding-bottom: calc(24px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
