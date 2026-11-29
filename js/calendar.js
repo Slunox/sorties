@@ -1,25 +1,32 @@
 // Ajout des sorties à Google Agenda.
 //
 // Avec un identifiant OAuth (CONFIG.googleClientId) : l'utilisateur autorise l'appli une fois, et elle range
-// les sorties dans un agenda à part (CONFIG.calendarName) qu'elle crée chez lui. L'autorisation demandée
-// (calendar.app.created) ne donne accès qu'aux agendas créés par l'appli : jamais au reste de son agenda.
-// Le jeton d'accès vient de Google Identity Services, sans serveur ; il dure une heure, puis est
-// redemandé discrètement au clic suivant.
+// les sorties dans un agenda à part (CONFIG.calendarName) qu'elle crée chez lui. Autorisations demandées :
+//  - calendar.app.created : créer cet agenda et gérer ses événements, sans accès au reste de l'agenda ;
+//  - calendar.calendarlist.readonly : voir la liste des agendas, pour retrouver « Sorties » depuis un autre
+//    appareil (la première autorisation ne le permet pas : chaque appareil en recréait un).
+// Le jeton d'accès vient de Google Identity Services, sans serveur. Il dure une heure et il est gardé sur
+// l'appareil pendant ce temps ; ensuite, la fenêtre Google s'ouvre et se referme seule au clic suivant.
 //
 // Sans identifiant : le bouton ouvre Google Agenda avec l'événement prérempli, l'utilisateur l'enregistre.
 import { CONFIG } from './config.js';
 import { PLATFORM } from './platforms.js';
 import { addDays, load, save } from './util.js';
 
-const SCOPE = 'https://www.googleapis.com/auth/calendar.app.created';
+const SCOPES = [
+  'https://www.googleapis.com/auth/calendar.app.created',
+  'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+];
 const API = 'https://www.googleapis.com/calendar/v3';
-const K_CAL = 'sorties.calendarId';
-const K_CONSENT = 'sorties.googleConsent';
+const K_CONSENT = 'sorties.googleConsent.v2'; // v2 : depuis l'ajout de la liste des agendas
+const K_TOKEN = 'sorties.googleToken';
+const K_EMAIL = 'sorties.googleEmail';
+// Repère dans la description : retrouve l'agenda même si l'utilisateur l'a renommé.
+const MARK = 'Sorties ajoutées depuis l’appli Sorties';
 
 export const apiMode = () => !!CONFIG.googleClientId;
 
-let token = null;
-let tokenExp = 0;
+let { token, exp: tokenExp } = load(K_TOKEN, { token: null, exp: 0 });
 let gisReady = null;
 
 // Google Identity Services, chargé dès le démarrage : le clic qui ouvre la fenêtre Google doit
@@ -39,11 +46,25 @@ export function preload() {
 
 let onConnect = null;
 let announced = false;
-// fn est appelée à la première connexion de la visite.
-export function whenConnected(fn) { onConnect = fn; }
+// fn est appelée une fois par visite, dès que la connexion est disponible.
+export function whenConnected(fn) {
+  onConnect = fn;
+  if (isConnected()) announce();
+}
+function announce() {
+  if (announced) return;
+  announced = true;
+  setTimeout(() => onConnect?.(), 0);
+}
 
 export const isConnected = () => !!token && Date.now() < tokenExp - 60000;
 export const hasConsented = () => load(K_CONSENT, false);
+
+function forgetToken() {
+  token = null;
+  tokenExp = 0;
+  save(K_TOKEN, { token: null, exp: 0 });
+}
 
 // Jeton d'accès, en demandant l'autorisation si besoin (à appeler depuis un clic).
 export async function connect() {
@@ -52,68 +73,113 @@ export async function connect() {
   return new Promise((resolve, reject) => {
     const client = google.accounts.oauth2.initTokenClient({
       client_id: CONFIG.googleClientId,
-      scope: SCOPE,
+      scope: SCOPES.join(' '),
       callback: r => {
-        if (r.error || !google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE)) {
-          reject(new Error(r.error === 'access_denied' || !r.error ? 'Accès à l’agenda refusé' : r.error));
+        if (r.error) { reject(new Error(r.error === 'access_denied' ? 'Accès à l’agenda refusé' : r.error)); return; }
+        if (!google.accounts.oauth2.hasGrantedAllScopes(r, ...SCOPES)) {
+          save(K_CONSENT, false); // la prochaine fois, Google redemande tout
+          reject(new Error('Il faut cocher les deux accès à l’agenda'));
           return;
         }
         token = r.access_token;
         tokenExp = Date.now() + r.expires_in * 1000;
+        save(K_TOKEN, { token, exp: tokenExp });
         save(K_CONSENT, true);
         resolve(token);
-        // Première connexion de la visite : l'appli relit ce qui est déjà dans l'agenda.
-        if (!announced) { announced = true; setTimeout(() => onConnect?.(), 0); }
+        announce();
       },
       error_callback: e => reject(new Error(e.type === 'popup_closed' ? 'Fenêtre Google fermée' : 'Connexion Google impossible')),
     });
-    client.requestAccessToken({ prompt: hasConsented() ? '' : 'consent' });
+    // Déjà autorisé : avec l'adresse du compte, la fenêtre se referme seule, sans rien demander.
+    const email = load(K_EMAIL, null);
+    client.requestAccessToken({ prompt: hasConsented() ? '' : 'consent', ...(email ? { login_hint: email } : {}) });
   });
 }
 
 export function disconnect() {
   if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
-  token = null;
-  tokenExp = 0;
+  forgetToken();
   checkedCal = null;
   announced = false;
   save(K_CONSENT, false);
+  save(K_EMAIL, null);
 }
 
+// Pendant une relecture sans clic (au chargement), la fenêtre Google ne doit pas s'ouvrir :
+// sans jeton valable, on abandonne simplement.
+let quiet = false;
+function needClick() { const e = new Error('Connexion Google à refaire'); e.needClick = true; return e; }
+
 async function api(path, { method = 'GET', body } = {}, retry = true) {
+  if (quiet && !isConnected()) throw needClick();
   await connect();
   const res = await fetch(API + path, {
     method,
     headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (res.status === 401 && retry) { token = null; return api(path, { method, body }, false); }
+  if (res.status === 401 && retry) { forgetToken(); return api(path, { method, body }, false); }
   if (res.status === 204 || res.status === 410) return null;
   if (!res.ok) { const e = new Error(`Google Agenda : erreur ${res.status}`); e.status = res.status; throw e; }
   return res.json();
 }
 
-// L'agenda des sorties : celui déjà connu sur cet appareil, sinon celui trouvé dans le compte, sinon un nouveau.
-// Vérifié une fois par visite : un agenda supprimé par l'utilisateur entre-temps est recréé.
+async function allEvents(calId, extra = '') {
+  const out = [];
+  let page = '';
+  do {
+    const r = await api(`/calendars/${encodeURIComponent(calId)}/events?maxResults=2500${extra}${page ? '&pageToken=' + encodeURIComponent(page) : ''}`);
+    out.push(...(r.items || []));
+    page = r.nextPageToken;
+  } while (page);
+  return out;
+}
+
+// L'agenda des sorties, retrouvé dans la liste des agendas du compte (sinon créé). Cherché une fois par visite.
 let checkedCal = null;
 async function calendarId() {
-  if (checkedCal) return checkedCal;
-  checkedCal = await findOrCreateCalendar();
+  if (!checkedCal) checkedCal = findOrCreateCalendar().catch(e => { checkedCal = null; throw e; });
   return checkedCal;
 }
 async function findOrCreateCalendar() {
-  const known = load(K_CAL, null);
-  if (known) {
-    try { await api(`/calendars/${encodeURIComponent(known)}`); return known; } catch (e) { if (e.status !== 404 && e.status !== 403) throw e; }
-  }
-  try {
-    const list = await api('/users/me/calendarList?minAccessRole=owner');
-    const found = list.items?.find(c => c.summary === CONFIG.calendarName);
-    if (found) { save(K_CAL, found.id); return found.id; }
-  } catch { /* liste inaccessible : on crée */ }
-  const cal = await api('/calendars', { method: 'POST', body: { summary: CONFIG.calendarName, description: 'Sorties ajoutées depuis l’appli Sorties', timeZone: 'Europe/Paris' } });
-  save(K_CAL, cal.id);
+  const items = [];
+  let page = '';
+  do {
+    const r = await api(`/users/me/calendarList?minAccessRole=owner${page ? '&pageToken=' + encodeURIComponent(page) : ''}`);
+    items.push(...(r.items || []));
+    page = r.nextPageToken;
+  } while (page);
+  const primary = items.find(c => c.primary);
+  if (primary) save(K_EMAIL, primary.id); // l'adresse du compte, pour se reconnecter sans rien demander
+  const mine = items.filter(c => c.summary === CONFIG.calendarName || (c.description || '').includes(MARK));
+  if (mine.length === 1) return mine[0].id;
+  if (mine.length > 1) return mergeCalendars(mine.map(c => c.id));
+  const cal = await api('/calendars', { method: 'POST', body: { summary: CONFIG.calendarName, description: MARK, timeZone: 'Europe/Paris' } });
   return cal.id;
+}
+
+// Plusieurs agendas « Sorties » (créés par les versions précédentes, un par appareil) : on garde celui qui a
+// le plus de sorties, on y recopie celles qui n'existent que dans les autres, puis on supprime les autres.
+// Rien n'est supprimé si une copie échoue.
+async function mergeCalendars(ids) {
+  const lists = await Promise.all(ids.map(id => allEvents(id)));
+  const keep = lists.indexOf(lists.reduce((a, b) => (b.length > a.length ? b : a)));
+  const sid = e => e.extendedProperties?.private?.sortiesId;
+  const present = new Set(lists[keep].map(sid).filter(Boolean));
+  for (let i = 0; i < ids.length; i++) {
+    if (i === keep) continue;
+    for (const e of lists[i]) {
+      if (sid(e) && present.has(sid(e))) continue;
+      const { summary, description, start, end, transparency, colorId, source, extendedProperties } = e;
+      await api(`/calendars/${encodeURIComponent(ids[keep])}/events`, {
+        method: 'POST',
+        body: { summary, description, start, end, transparency, colorId, source, extendedProperties, reminders: { useDefault: false, overrides: [] } },
+      });
+      if (sid(e)) present.add(sid(e));
+    }
+  }
+  for (let i = 0; i < ids.length; i++) if (i !== keep) await api(`/calendars/${encodeURIComponent(ids[i])}`, { method: 'DELETE' });
+  return ids[keep];
 }
 
 // « [Netflix] - Trinity (Série) » ; pour la télé, la chaîne : « [TF1] - Pyramide (Série) ».
@@ -151,19 +217,17 @@ export async function addEvent(item) {
 
 // Sorties présentes dans l'agenda (id de la sortie -> id de l'événement), quel que soit l'appareil qui les a
 // ajoutées. Les événements supprimés à la main dans Google Agenda n'y sont plus.
-export async function listAdded() {
-  const cal = encodeURIComponent(await calendarId());
+export async function listAdded({ silent = false } = {}) {
+  quiet = silent;
+  try { return await readAdded(); } finally { quiet = false; }
+}
+async function readAdded() {
   const timeMin = encodeURIComponent(new Date(Date.now() - 864e5 * 30).toISOString());
   const out = {};
-  let page = '';
-  do {
-    const r = await api(`/calendars/${cal}/events?maxResults=2500&timeMin=${timeMin}${page ? '&pageToken=' + encodeURIComponent(page) : ''}`);
-    for (const e of r.items || []) {
-      const id = e.extendedProperties?.private?.sortiesId;
-      if (id) out[id] = e.id;
-    }
-    page = r.nextPageToken;
-  } while (page);
+  for (const e of await allEvents(await calendarId(), `&timeMin=${timeMin}`)) {
+    const id = e.extendedProperties?.private?.sortiesId;
+    if (id) out[id] = e.id;
+  }
   return out;
 }
 

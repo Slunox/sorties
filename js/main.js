@@ -171,7 +171,7 @@ async function onAdd(it) {
 // directement dans Google Agenda. Une sortie en cours d'ajout ou de retrait garde son état.
 async function syncAdded() {
   try {
-    const remote = await cal.listAdded();
+    const remote = await cal.listAdded({ silent: true });
     const pending = Object.fromEntries(Object.entries(added).filter(([id]) => busy.has(id)));
     added = { ...remote, ...pending };
     save(K_ADDED, added);
@@ -200,7 +200,7 @@ document.addEventListener('click', e => {
   else if (t.id === 'more') $('#panel').hidden = !$('#panel').hidden;
   else if (t.id === 'reset') { $('#q').value = ''; setFilters({ ...DEFAULT_FILTERS }); }
   else if (t.id === 'account') {
-    // Déjà autorisé mais pas encore connecté pendant cette visite : le clic reconnecte (et relit l'agenda).
+    // Déjà autorisé mais connexion expirée : le clic reconnecte (et relit l'agenda).
     if (cal.isConnected()) {
       if (confirm('Déconnecter Google Agenda ? Les sorties déjà ajoutées restent dans ton agenda.')) { cal.disconnect(); renderAccount(); }
     } else {

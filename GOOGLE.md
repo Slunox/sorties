@@ -9,10 +9,12 @@ chaque utilisateur, il faut un identifiant OAuth Google (gratuit) :
 3. **Écran de consentement** (« Google Auth Platform ») :
    - Type d'utilisateurs : *Externe*.
    - Nom de l'appli, adresse de contact, logo facultatif.
-   - *Accès aux données* : ajouter le niveau d'accès
-     `https://www.googleapis.com/auth/calendar.app.created`
-     (« créer des agendas secondaires et gérer leurs événements ») : l'appli ne voit que les agendas
-     qu'elle a créés, jamais le reste de l'agenda de l'utilisateur.
+   - *Accès aux données* : ajouter les deux niveaux d'accès
+     - `https://www.googleapis.com/auth/calendar.app.created`
+       (« créer des agendas secondaires et gérer leurs événements ») : l'appli ne lit et ne modifie que
+       les agendas qu'elle a créés, jamais les événements du reste de l'agenda de l'utilisateur ;
+     - `https://www.googleapis.com/auth/calendar.calendarlist.readonly`
+       (« voir la liste des agendas ») : pour retrouver l'agenda « Sorties » depuis un autre appareil.
    - *Audience* : tant que l'appli est « En test », ajouter les adresses Gmail des testeurs (100 au maximum).
 4. **Identifiant** : « Clients » > Créer un client > *Application Web*.
    - *Origines JavaScript autorisées* : `http://localhost:8080` et l'adresse de l'appli en ligne
