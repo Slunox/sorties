@@ -91,7 +91,7 @@ function card(it) {
   const now = (it.now || []).filter(n => n !== p.label);
   return `<article class="card${isOpen ? ' open' : ''}" data-id="${esc(it.id)}">
     <button class="main" data-toggle aria-expanded="${isOpen}">
-      ${img ? `<img src="${esc(img)}" alt="" loading="lazy" crossorigin="anonymous">` : `<span class="noimg">${it.kind === 'film' ? '🎬' : '📺'}</span>`}
+      ${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="noimg">${it.kind === 'film' ? '🎬' : '📺'}</span>`}
       <span class="txt">
         <span class="badge" style="--c:${p.color}">${esc(p.label)}</span>
         <strong>${esc(it.title)}</strong>

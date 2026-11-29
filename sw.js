@@ -35,14 +35,21 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
   // Affiches TMDB : cache d'abord (elles ne changent pas), pour les revoir hors ligne.
-  // Seules les réponses lisibles sont gardées (les images sont demandées avec crossorigin).
+  // On ne garde que des copies lisibles, téléchargées ici en CORS, sans passer par le cache du navigateur :
+  // TMDB n'envoie l'autorisation CORS que si on la demande, et les copies que le navigateur a gardées pour les
+  // <img> ne l'ont pas (demander les <img> en crossorigin cassait les affiches déjà vues).
   if (url.hostname === 'image.tmdb.org') {
     e.respondWith(caches.open(IMG_CACHE).then(async c => {
-      const hit = await c.match(e.request);
+      const hit = await c.match(url.href);
       if (hit) return hit;
-      const res = await fetch(e.request);
-      if (res.ok && res.type === 'cors') e.waitUntil(c.put(e.request, res.clone()).then(() => trimImages(c)));
-      return res;
+      try {
+        const res = await fetch(url.href, { mode: 'cors', cache: 'no-store', credentials: 'omit' });
+        if (res.ok) {
+          e.waitUntil(c.put(url.href, res.clone()).then(() => trimImages(c)));
+          return res;
+        }
+      } catch { /* CORS refusé ou hors ligne : requête ordinaire ci-dessous */ }
+      return fetch(e.request);
     }));
     return;
   }
