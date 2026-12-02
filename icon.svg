@@ -1,8 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#101218"/>
-  <rect x="96" y="120" width="320" height="296" rx="44" fill="#F4F5F8"/>
-  <path d="M96 164a44 44 0 0 1 44-44h232a44 44 0 0 1 44 44v40H96z" fill="#E50914"/>
-  <rect x="164" y="84" width="32" height="76" rx="16" fill="#F4F5F8"/>
-  <rect x="316" y="84" width="32" height="76" rx="16" fill="#F4F5F8"/>
-  <path d="M222 252v112l96-56z" fill="#F5C518" stroke="#15171C" stroke-width="10" stroke-linejoin="round"/>
+  <rect width="512" height="512" rx="112" fill="#F5C518"/>
+  <path d="M256 172 196 100M256 172l60-72" stroke="#15171C" stroke-width="16" stroke-linecap="round"/>
+  <circle cx="196" cy="100" r="14" fill="#15171C"/>
+  <circle cx="316" cy="100" r="14" fill="#15171C"/>
+  <rect x="88" y="166" width="336" height="250" rx="52" fill="#15171C"/>
+  <rect x="120" y="198" width="216" height="186" rx="34" fill="#E50914"/>
+  <path d="M206 250v82l70-41z" fill="#FFFFFF"/>
+  <circle cx="380" cy="244" r="16" fill="#F5C518"/>
+  <circle cx="380" cy="296" r="16" fill="#F4F5F8"/>
 </svg>
