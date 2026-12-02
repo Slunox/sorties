@@ -54,13 +54,19 @@
       <input id="calq" type="search" placeholder="Chercher un film ou une série à ajouter" autocomplete="off" aria-label="Chercher une sortie à ajouter au calendrier">
       <div id="calres" class="results"></div>
     </div>
-    <div class="calhead">
-      <button id="prevMonth" class="nav" aria-label="Mois précédent">‹</button>
-      <strong id="month"></strong>
-      <button id="nextMonth" class="nav" aria-label="Mois suivant">›</button>
+    <div class="calbar">
+      <div id="calMode" class="seg" role="group" aria-label="Affichage du calendrier">
+        <button data-mode="month">Mois</button><button data-mode="week">Semaine</button><button data-mode="day">Jour</button>
+      </div>
       <button id="todayMonth" class="link">Aujourd’hui</button>
     </div>
+    <div class="calhead">
+      <button id="prevMonth" class="nav" aria-label="Précédent">‹</button>
+      <strong id="month"></strong>
+      <button id="nextMonth" class="nav" aria-label="Suivant">›</button>
+    </div>
     <div id="grid" class="grid"></div>
+    <div id="period" class="period" hidden></div>
     <h2 id="calDay"></h2>
     <div id="calList"></div>
     <div id="calNext"></div>

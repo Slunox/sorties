@@ -4,7 +4,7 @@
 //
 // Ne fait pas les ajouts elle-même : elle appelle les actions de main.js (ctx), qui s'occupent aussi de Google.
 import { PLATFORMS, platInfo } from './platforms.js';
-import { esc, today, addDays, fold } from './util.js';
+import { esc, today, addDays, fold, load, save } from './util.js';
 import * as agenda from './agenda.js';
 
 const $ = sel => document.querySelector(sel);
@@ -18,8 +18,12 @@ const fmt = (f, iso) => f.format(new Date(iso + 'T12:00:00'));
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
 let ctx = null;
-let month = today().slice(0, 7); // AAAA-MM affiché
-let selected = today();
+let month = today().slice(0, 7); // AAAA-MM affiché (mode mois)
+let selected = today(); // jour choisi ; en mode semaine, la semaine qui le contient
+// Affichage : 'month' (grille du mois), 'week' (les 7 jours de la semaine), 'day' (un jour). Mémorisé.
+const K_MODE = 'sorties.calMode';
+let mode = ['month', 'week', 'day'].includes(load(K_MODE, 'month')) ? load(K_MODE, 'month') : 'month';
+const monday = d => addDays(d, -((new Date(d + 'T12:00:00').getDay() + 6) % 7));
 
 // ctx : { items() : toutes les sorties ; add(item | entrée manuelle, date) ; move(id, date) ; remove(id) ;
 //         needsClick() : vrai si l'action doit venir d'un clic (fenêtre Google à ouvrir) }
@@ -31,28 +35,45 @@ export function initCalendar(context) {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const day = e.target.closest?.('.day');
     const open = e.target.matches?.('[data-open]') && e.target;
+    const goday = e.target.matches?.('[data-goday]') && e.target;
     if (open) { e.preventDefault(); openSheet(open.dataset.open); }
+    else if (goday) { e.preventDefault(); setMode('day', goday.dataset.goday); }
     else if (day) { e.preventDefault(); select(day.dataset.date); }
   });
   setupDrag();
   setupDialog();
   setupSheet();
-  setupSwipe();
+  setupSwipe($('#grid'));
+  setupSwipe($('#period'));
 }
 
 export function renderCalendar() {
   if (!ctx) return;
-  renderGrid();
-  renderDay();
-  renderNext();
+  renderView();
   renderResults();
+}
+
+// Tout sauf les résultats de recherche.
+function renderView() {
+  for (const b of document.querySelectorAll('#calMode [data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+  const isMonth = mode === 'month';
+  for (const id of ['#grid', '#calDay', '#calList', '#calNext']) $(id).hidden = !isMonth;
+  $('#period').hidden = isMonth;
+  if (isMonth) { renderGrid(); renderDay(); renderNext(); } else renderPeriod();
+}
+
+function setMode(m, date = selected) {
+  mode = m;
+  save(K_MODE, m);
+  selected = date;
+  month = date.slice(0, 7);
+  renderView();
 }
 
 function select(date) {
   selected = date;
   if (date.slice(0, 7) !== month) month = date.slice(0, 7);
-  renderGrid();
-  renderDay();
+  renderView();
 }
 
 // ---------- Mois ----------
@@ -86,6 +107,32 @@ function renderDay() {
   $('#calDay').textContent = selected === t ? 'Aujourd’hui' : cap(fmt(DAY_FMT, selected));
   $('#calList').innerHTML = list.length ? list.map(e => row(e, false)).join('')
     : `<p class="hint">Rien ce jour-là. Cherche une sortie ci-dessus pour l’ajouter${matchMedia('(pointer: fine)').matches ? ', ou glisse-la sur un jour' : ''}.</p>`;
+}
+
+// ---------- Semaine et jour : les jours les uns sous les autres, avec leurs sorties ----------
+function renderPeriod() {
+  const t = today();
+  const days = mode === 'week' ? Array.from({ length: 7 }, (_, i) => addDays(monday(selected), i)) : [selected];
+  if (mode === 'week') {
+    const [a, b] = [days[0], days[6]];
+    const sameMonth = a.slice(0, 7) === b.slice(0, 7);
+    $('#month').textContent = `${sameMonth ? +a.slice(8) : fmt(SHORT_FMT, a)} – ${fmt(SHORT_FMT, b)} ${b.slice(0, 4)}`;
+  } else {
+    $('#month').textContent = cap(fmt(DAY_FMT, selected));
+  }
+  $('#period').innerHTML = days.map(d => {
+    const list = agenda.onDay(d).sort((a, b) => a.title.localeCompare(b.title, 'fr'));
+    const label = mode === 'week' ? cap(fmt(DAY_FMT, d)) : (d === t ? 'Aujourd’hui' : '');
+    // En semaine, le titre du jour ouvre ce jour.
+    const head = mode === 'week'
+      ? `<h2 data-goday="${d}" role="button" tabindex="0">${esc(label)}${d === t ? ' <em>Aujourd’hui</em>' : ''} <small>${list.length || ''}</small></h2>`
+      : (label ? `<h2>${esc(label)}</h2>` : '');
+    const empty = mode === 'day'
+      ? `<p class="hint">Rien ce jour-là. Cherche une sortie ci-dessus pour l’ajouter${matchMedia('(pointer: fine)').matches ? ', ou glisse-la ici' : ''}.</p>`
+      : '<p class="none">—</p>';
+    return `<section class="pday dropzone${d === t ? ' today' : ''}" data-date="${d}">${head}
+      ${list.length ? `<div class="clist">${list.map(e => row(e, false)).join('')}</div>` : empty}</section>`;
+  }).join('');
 }
 
 // Une sortie du calendrier ; un clic dessus ouvre sa fiche (où sont « Changer la date » et « Retirer »).
@@ -163,9 +210,8 @@ function setupSheet() {
   });
 }
 
-// ---------- Glisser le doigt sur le mois : mois suivant ou précédent ----------
-function setupSwipe() {
-  const grid = $('#grid');
+// ---------- Glisser le doigt : mois, semaine ou jour suivant ou précédent ----------
+function setupSwipe(grid) {
   let start = null;
   grid.addEventListener('touchstart', e => {
     const t = e.touches[0];
@@ -178,7 +224,7 @@ function setupSwipe() {
     start = null;
     // Un geste franc et plutôt horizontal ; un défilement vertical de la page ne change pas de mois.
     if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-    shiftMonth(dx < 0 ? 1 : -1);
+    shift(dx < 0 ? 1 : -1);
   }, { passive: true });
 }
 
@@ -214,9 +260,13 @@ function renderResults() {
 // ---------- Clics ----------
 function onClick(e) {
   const t = e.target;
-  if (t.closest('#prevMonth')) return shiftMonth(-1);
-  if (t.closest('#nextMonth')) return shiftMonth(1);
+  if (t.closest('#prevMonth')) return shift(-1);
+  if (t.closest('#nextMonth')) return shift(1);
   if (t.closest('#todayMonth')) return select(today());
+  const m = t.closest('[data-mode]');
+  if (m) return setMode(m.dataset.mode);
+  const goday = t.closest('[data-goday]');
+  if (goday) return setMode('day', goday.dataset.goday);
   const move = t.closest('[data-move]');
   if (move) return openDialog({ entry: agenda.get(move.dataset.move) });
   const rm = t.closest('[data-remove]');
@@ -233,13 +283,20 @@ function onClick(e) {
   if (day) return select(day.dataset.date);
 }
 
-function shiftMonth(n) {
-  const d = new Date(month + '-15T12:00:00');
-  d.setMonth(d.getMonth() + n);
-  month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-  renderGrid();
+// Mois, semaine ou jour suivant (n = 1) ou précédent (n = -1).
+function shift(n) {
+  if (mode === 'month') {
+    const d = new Date(month + '-15T12:00:00');
+    d.setMonth(d.getMonth() + n);
+    month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    renderGrid();
+  } else {
+    selected = addDays(selected, n * (mode === 'week' ? 7 : 1));
+    month = selected.slice(0, 7);
+    renderPeriod();
+  }
   // Petit glissement dans le sens du changement.
-  const grid = $('#grid');
+  const grid = $(mode === 'month' ? '#grid' : '#period');
   grid.classList.remove('from-left', 'from-right');
   void grid.offsetWidth;
   grid.classList.add(n > 0 ? 'from-right' : 'from-left');
@@ -258,13 +315,13 @@ function setupDrag() {
   });
   cal.addEventListener('dragend', () => { cal.classList.remove('dragging'); clearOver(); });
   cal.addEventListener('dragover', e => {
-    const day = e.target.closest?.('.day');
+    const day = e.target.closest?.('.day, .dropzone');
     if (!day) return;
     e.preventDefault();
     if (!day.classList.contains('over')) { clearOver(); day.classList.add('over'); }
   });
   cal.addEventListener('drop', e => {
-    const day = e.target.closest?.('.day');
+    const day = e.target.closest?.('.day, .dropzone');
     clearOver();
     if (!day) return;
     e.preventDefault();
@@ -282,7 +339,7 @@ function setupDrag() {
     } else renderCalendar();
   });
 }
-function clearOver() { document.querySelectorAll('.day.over').forEach(d => d.classList.remove('over')); }
+function clearOver() { document.querySelectorAll('.over').forEach(d => d.classList.remove('over')); }
 
 // ---------- Fenêtre d'ajout / de changement de date ----------
 // Ouverte aussi depuis la liste des sorties (« Ajouter à une autre date »).
