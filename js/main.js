@@ -1,19 +1,21 @@
-// Point d'entrée : chargement des sorties, filtres, affichage et ajout à l'agenda.
+// Point d'entrée : chargement des sorties, filtres, affichage, calendrier de l'appli et Google Agenda.
 import { PLATFORMS, PLATFORM } from './platforms.js';
 import { esc, today, addDays, dayTitle, load, save, fold } from './util.js';
 import * as cal from './calendar.js';
+import * as agenda from './agenda.js';
+import { initCalendar, renderCalendar, openDialog } from './calview.js';
 import { CONFIG } from './config.js';
 
 const $ = sel => document.querySelector(sel);
 const K_FILTERS = 'sorties.filters';
-const K_ADDED = 'sorties.added';
+const SHORT = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
+const short = iso => SHORT.format(new Date(iso + 'T12:00:00'));
 
 // when : 'upcoming' (à venir) ou 'past' (déjà sortis). Non mémorisé : l'appli s'ouvre toujours sur « À venir ».
 const DEFAULT_FILTERS = { type: 'all', when: 'upcoming', days: 30, platforms: [], genres: [], q: '', onlyAdded: false };
 let filters = { ...DEFAULT_FILTERS, ...load(K_FILTERS, {}), q: '', when: 'upcoming' };
-// Sorties ajoutées : id de la sortie -> id de l'événement Google (ou 'link' en mode sans connexion).
-let added = load(K_ADDED, {});
 let data = null;
+let view = 'list'; // 'list' (les sorties) ou 'cal' (mon calendrier)
 let open = null; // sortie dépliée
 let busy = new Set(); // sorties en cours d'ajout ou de retrait
 
@@ -29,9 +31,12 @@ async function loadData() {
   } catch {
     $('#list').innerHTML = `<p class="empty">Impossible de charger les sorties. Vérifie ta connexion et réessaie.</p>`;
     return;
+  } finally {
+    agenda.init(data?.items || []);
   }
   renderFilters();
   render();
+  renderCalendar();
 }
 
 function visibleItems() {
@@ -45,7 +50,7 @@ function visibleItems() {
     (filters.type === 'all' || it.kind === filters.type) &&
     (!filters.platforms.length || filters.platforms.includes(it.platform)) &&
     (!filters.genres.length || it.genres.some(g => filters.genres.includes(g))) &&
-    (!filters.onlyAdded || added[it.id]) &&
+    (!filters.onlyAdded || agenda.get(it.id)) &&
     (!q || fold(it.title).includes(q) || fold(it.original).includes(q))
   );
   // Déjà sortis : du plus récent au plus ancien (les plus connus d'abord dans chaque journée, comme à venir).
@@ -84,8 +89,11 @@ const toggle = (list, v) => list.includes(v) ? list.filter(x => x !== v) : [...l
 function card(it) {
   const p = PLATFORM[it.platform];
   const img = it.poster ? POSTER + it.poster : it.posterUrl;
-  const state = busy.has(it.id) ? 'busy' : added[it.id] ? 'added' : '';
-  const meta = [it.label, it.network, it.genres.slice(0, 2).join(', ')].filter(Boolean).map(esc).join(' · ');
+  const entry = agenda.get(it.id);
+  const state = busy.has(it.id) ? 'busy' : entry ? 'added' : '';
+  // Mise au calendrier à une autre date que sa sortie : on le rappelle.
+  const elsewhere = entry && entry.date !== it.date ? `Dans ton calendrier le ${short(entry.date)}` : '';
+  const meta = [it.label, it.network, it.genres.slice(0, 2).join(', '), elsewhere].filter(Boolean).map(esc).join(' · ');
   const isOpen = open === it.id;
   // Où le voir maintenant, sans répéter la plateforme de la sortie elle-même.
   const now = (it.now || []).filter(n => n !== p.label);
@@ -98,7 +106,7 @@ function card(it) {
         <span class="meta">${meta}</span>
       </span>
     </button>
-    <button class="add ${state}" data-add title="${state === 'added' ? 'Retirer de l’agenda' : 'Ajouter à l’agenda'}" aria-label="${state === 'added' ? 'Retirer de l’agenda' : 'Ajouter à l’agenda'}">
+    <button class="add ${state}" data-add title="${state === 'added' ? 'Retirer du calendrier' : 'Ajouter au calendrier'}" aria-label="${state === 'added' ? 'Retirer du calendrier' : 'Ajouter au calendrier'}">
       ${state === 'added' ? ICON_CHECK : state === 'busy' ? '<span class="spin"></span>' : ICON_ADD}
     </button>
     ${isOpen ? `<div class="more">
@@ -106,6 +114,7 @@ function card(it) {
       <p>${esc(it.overview || 'Pas encore de résumé.')}</p>
       ${now.length ? `<p class="now">Disponible sur ${now.map(esc).join(', ')}</p>` : ''}
       <p class="links">${it.runtime ? `${Math.floor(it.runtime / 60)} h ${String(it.runtime % 60).padStart(2, '0')} · ` : ''}${it.trailer ? `<a href="https://www.youtube.com/watch?v=${encodeURIComponent(it.trailer)}" target="_blank" rel="noopener">▶ Bande-annonce</a> · ` : ''}<a href="${esc(it.url)}" target="_blank" rel="noopener">Voir la fiche</a></p>
+      <p class="links"><button class="link" data-adddate>${entry ? 'Changer la date dans mon calendrier' : 'Ajouter au calendrier à une autre date'}</button></p>
     </div>` : ''}
   </article>`;
 }
@@ -148,51 +157,110 @@ function toast(msg, isError) {
   toast.timer = setTimeout(() => { t.className = ''; }, 3500);
 }
 
-async function onAdd(it) {
-  if (busy.has(it.id)) return;
-  if (!cal.apiMode()) {
-    // Sans connexion Google : Google Agenda s'ouvre avec l'événement prérempli.
-    window.open(cal.templateUrl(it), '_blank', 'noopener');
-    added = { ...added, [it.id]: 'link' };
-    save(K_ADDED, added);
-    refreshCard(it.id);
-    return;
-  }
-  const eventId = added[it.id];
-  if (eventId && eventId !== 'link' && !confirm(`Retirer « ${it.title} » de l’agenda ?`)) return;
-  busy.add(it.id);
-  refreshCard(it.id);
+// ---------- Calendrier de l'appli (et Google Agenda) ----------
+// Google Agenda suit le calendrier de l'appli dès qu'il a été connecté. Sans connexion, le calendrier reste sur
+// l'appareil ; à la connexion, ce qui n'est que sur l'appareil y est envoyé.
+const useGoogle = () => cal.apiMode() && (cal.isConnected() || cal.hasConsented());
+
+function refreshAll(id) {
+  if (filters.onlyAdded) render(); else refreshCard(id);
+  if (view === 'cal') renderCalendar();
+}
+
+// x : une sortie de la liste, ou une sortie saisie à la main ({ id, title, kind, platform, manual: true }).
+async function addEntry(x, date) {
+  if (agenda.get(x.id)) return moveEntry(x.id, date);
+  if (busy.has(x.id)) return;
+  const item = x.manual ? null : x;
+  const entry = item ? agenda.fromItem(item, date) : { id: x.id, date, title: x.title, kind: x.kind, platform: x.platform };
+  busy.add(x.id);
+  refreshAll(x.id);
   try {
-    if (eventId && eventId !== 'link') {
-      await cal.removeEvent(eventId);
-      const { [it.id]: _, ...rest } = added;
-      added = rest;
-      toast('Retiré de l’agenda');
+    if (useGoogle()) {
+      entry.eventId = await cal.addEvent(entry, item);
+      toast(`Ajouté à ton calendrier et à « ${CONFIG.calendarName} »`);
+    } else if (!cal.apiMode()) {
+      // Appli sans identifiant Google : Google Agenda s'ouvre avec l'événement prérempli.
+      window.open(cal.templateUrl(entry, item), '_blank', 'noopener');
+      toast('Ajouté à ton calendrier');
     } else {
-      added = { ...added, [it.id]: await cal.addEvent(it) };
-      toast(`Ajouté à « ${CONFIG.calendarName} »`);
+      toast('Ajouté à ton calendrier. Connecte Google Agenda pour l’y mettre aussi.');
     }
-    save(K_ADDED, added);
+    agenda.put(entry);
   } catch (e) {
     toast(e.message || 'Échec de l’ajout', true);
   } finally {
-    busy.delete(it.id);
-    // « Seulement les sorties ajoutées » : une sortie retirée quitte la liste.
-    if (filters.onlyAdded && !added[it.id]) render(); else refreshCard(it.id);
+    busy.delete(x.id);
+    refreshAll(x.id);
     renderAccount();
   }
 }
 
-// Remet les boutons d'accord avec l'agenda : sorties ajoutées depuis un autre appareil, ou supprimées
-// directement dans Google Agenda. Une sortie en cours d'ajout ou de retrait garde son état.
+async function moveEntry(id, date) {
+  const e = agenda.get(id);
+  if (!e || e.date === date || busy.has(id)) return;
+  busy.add(id);
+  try {
+    if (e.eventId && useGoogle()) await cal.moveEvent(e.eventId, date);
+    agenda.put({ ...e, date });
+    toast(`Déplacé au ${short(date)}`);
+  } catch (err) {
+    toast(err.message || 'Échec du déplacement', true);
+  } finally {
+    busy.delete(id);
+    refreshAll(id);
+  }
+}
+
+async function removeEntry(id) {
+  const e = agenda.get(id);
+  if (!e || busy.has(id)) return;
+  const google = e.eventId && useGoogle();
+  if (!confirm(`Retirer « ${e.title} » de ton calendrier${google ? ' et de Google Agenda' : ''} ?`)) return;
+  busy.add(id);
+  refreshAll(id);
+  try {
+    if (google) {
+      // Déjà supprimé dans Google Agenda : rien à faire de ce côté.
+      try { await cal.removeEvent(e.eventId); } catch (err) { if (err.status !== 404) throw err; }
+    }
+    agenda.remove(id);
+    toast('Retiré de ton calendrier');
+  } catch (err) {
+    toast(err.message || 'Échec du retrait', true);
+  } finally {
+    busy.delete(id);
+    refreshAll(id);
+    renderAccount();
+  }
+}
+
+// Bouton de la carte : ajoute à la date de sortie, ou retire.
+function onAdd(it) {
+  if (agenda.get(it.id)) removeEntry(it.id); else addEntry(it, it.date);
+}
+
+// Remet le calendrier d'accord avec Google Agenda : sorties ajoutées depuis un autre appareil, déplacées ou
+// supprimées directement dans Google Agenda. Une sortie en cours d'ajout ou de retrait garde son état.
+// Ce qui n'était que sur cet appareil est ensuite envoyé à Google.
+let dataReady;
 async function syncAdded() {
   try {
-    const remote = await cal.listAdded({ silent: true });
-    const pending = Object.fromEntries(Object.entries(added).filter(([id]) => busy.has(id)));
-    added = { ...remote, ...pending };
-    save(K_ADDED, added);
-    render();
+    await dataReady;
+    const { remote, since } = await cal.listAdded({ silent: true });
+    const byId = new Map((data?.items || []).map(it => [it.id, it]));
+    for (const [id, e] of Object.entries(remote)) {
+      const it = byId.get(id);
+      if (it) remote[id] = { ...agenda.fromItem(it, e.date), ...e };
+    }
+    agenda.mergeRemote(remote, since, id => busy.has(id));
+    for (const e of agenda.all().filter(e => !e.eventId && !busy.has(e.id))) {
+      const eventId = await cal.addEvent(e, byId.get(e.id));
+      agenda.put({ ...agenda.get(e.id), eventId });
+    }
   } catch { /* on garde ce que l'on sait */ }
+  render();
+  renderCalendar();
 }
 cal.whenConnected(syncAdded);
 
@@ -216,6 +284,7 @@ document.addEventListener('click', e => {
   else if (t.dataset.genre) setFilters({ genres: toggle(filters.genres, t.dataset.genre) });
   else if (t.id === 'more') $('#panel').hidden = !$('#panel').hidden;
   else if (t.id === 'reset') { $('#q').value = ''; setFilters({ ...DEFAULT_FILTERS }); }
+  else if (t.dataset.view) setView(t.dataset.view);
   else if (t.id === 'account') {
     // Déjà autorisé mais connexion expirée : le clic reconnecte (et relit l'agenda).
     if (cal.isConnected()) {
@@ -223,10 +292,11 @@ document.addEventListener('click', e => {
     } else {
       cal.connect().then(() => toast('Google Agenda connecté'), err => toast(err.message, true)).finally(renderAccount);
     }
-  } else if (t.dataset.toggle !== undefined || t.dataset.add !== undefined) {
+  } else if (t.dataset.toggle !== undefined || t.dataset.add !== undefined || t.dataset.adddate !== undefined) {
     const id = t.closest('.card').dataset.id;
     const it = data.items.find(x => x.id === id);
     if (t.dataset.add !== undefined) onAdd(it);
+    else if (t.dataset.adddate !== undefined) openDialog({ item: it, date: agenda.get(id)?.date || today() });
     else { const prev = open; open = open === id ? null : id; if (prev) refreshCard(prev); refreshCard(id); }
   }
 });
@@ -239,8 +309,26 @@ $('#q').addEventListener('input', e => {
 });
 $('#onlyAdded').addEventListener('change', e => setFilters({ onlyAdded: e.target.checked }));
 
+function setView(v) {
+  view = v;
+  for (const b of document.querySelectorAll('#view [data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === v));
+  $('#filters').hidden = v === 'cal';
+  $('#list').hidden = v === 'cal';
+  $('#cal').hidden = v !== 'cal';
+  if (v === 'cal') renderCalendar(); else render();
+  window.scrollTo(0, 0);
+}
+
+initCalendar({
+  items: () => data?.items || [],
+  add: addEntry,
+  move: moveEntry,
+  remove: removeEntry,
+  // Un glisser-déposer n'est pas un clic : impossible d'y ouvrir la fenêtre Google.
+  needsClick: () => useGoogle() && !cal.isConnected(),
+});
 renderAccount();
 cal.preload()?.catch(() => {});
-loadData();
+dataReady = loadData();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -2,7 +2,8 @@
 
 Appli web (PWA) qui liste les prochaines sorties films et séries en France — cinéma, Netflix, Prime Video,
 Disney+, Canal+, Apple TV, HBO Max, Paramount+, chaînes de télé — avec des filtres, et qui les ajoute à
-Google Agenda dans un agenda dédié.
+Google Agenda dans un agenda dédié. Un calendrier dans l’appli reprend les sorties ajoutées, à la date de
+sortie ou à une autre (une série sortie aux États-Unis le mois dernier, mise au jour où elle arrive en France).
 
 ## Fonctionnement
 
@@ -19,9 +20,11 @@ s'ouvre instantanément, même hors ligne.
 ```
 index.html               Structure de la page
 css/style.css            Styles (sombre, ou clair selon le réglage de l'appareil)
-js/main.js               Point d'entrée : filtres, liste, boutons « Ajouter »
+js/main.js               Point d'entrée : filtres, liste, ajouts au calendrier
 js/platforms.js          Plateformes suivies : libellé, couleur, reconnaissance des noms (partagé avec le script)
 js/calendar.js           Google Agenda : connexion, agenda dédié, ajout et retrait (ou lien prérempli)
+js/agenda.js             Calendrier de l'appli : sorties ajoutées et leur date, synchro avec Google
+js/calview.js            Vue « Mon calendrier » : mois, recherche, glisser-déposer, fenêtre d'ajout
 js/config.js             Réglages : identifiant OAuth Google, nom de l'agenda
 js/util.js               Petites fonctions sans dépendance
 sw.js                    Service worker (mode hors ligne)

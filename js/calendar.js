@@ -10,8 +10,8 @@
 //
 // Sans identifiant : le bouton ouvre Google Agenda avec l'événement prérempli, l'utilisateur l'enregistre.
 import { CONFIG } from './config.js';
-import { PLATFORM } from './platforms.js';
-import { addDays, load, save } from './util.js';
+import { PLATFORMS, platInfo, platformOf } from './platforms.js';
+import { addDays, load, save, today } from './util.js';
 
 const SCOPES = [
   'https://www.googleapis.com/auth/calendar.app.created',
@@ -183,53 +183,92 @@ async function mergeCalendars(ids) {
 }
 
 // « [Netflix] - Trinity (Série) » ; pour la télé, la chaîne : « [TF1] - Pyramide (Série) ».
-// La saison est dans la description.
-function eventTitle(item) {
-  const where = item.network || PLATFORM[item.platform].label;
-  return `[${where}] - ${item.title} (${item.kind === 'film' ? 'Film' : 'Série'})`;
+// La saison est dans la description. entry : une entrée du calendrier de l'appli (voir agenda.js).
+function eventTitle(entry) {
+  const where = entry.network || platInfo(entry.platform).label;
+  return `[${where}] - ${entry.title} (${entry.kind === 'film' ? 'Film' : 'Série'})`;
 }
+// item : la sortie complète quand elle vient de la liste (absente pour une sortie saisie à la main).
 function eventDetails(item) {
+  if (!item) return 'Ajouté depuis l’appli Sorties';
   return [item.label + (item.genres?.length ? ' · ' + item.genres.join(', ') : ''), item.overview, item.url].filter(Boolean).join('\n\n');
 }
+// De quoi réafficher l'entrée dans l'appli, depuis n'importe quel appareil.
+function entryProps(entry) {
+  const poster = entry.poster || entry.posterUrl;
+  return {
+    sortiesId: entry.id, sortiesTitle: entry.title.slice(0, 300), sortiesKind: entry.kind, sortiesPlatform: entry.platform,
+    ...(entry.network ? { sortiesNetwork: entry.network } : {}), ...(poster ? { sortiesPoster: poster } : {}),
+  };
+}
+// Événement -> entrée. Les événements des versions précédentes n'ont que sortiesId : le reste vient du titre.
+const SUMMARY = /^\[(.+?)\] - (.+) \((Film|Série)\)$/;
+const byLabel = l => (l && (PLATFORMS.find(p => p.label === l)?.key || platformOf(l))) || null;
+function entryOf(e) {
+  const p = e.extendedProperties?.private || {};
+  const m = SUMMARY.exec(e.summary || '');
+  const poster = p.sortiesPoster;
+  const platform = p.sortiesPlatform || byLabel(m?.[1]) || 'other';
+  const network = p.sortiesNetwork || (platform === 'tv' ? m?.[1] : undefined);
+  return {
+    id: p.sortiesId, eventId: e.id, date: e.start?.date || (e.start?.dateTime || '').slice(0, 10),
+    title: p.sortiesTitle || m?.[2] || e.summary || '', kind: p.sortiesKind || (m?.[3] === 'Film' ? 'film' : 'serie'),
+    platform, ...(network ? { network } : {}),
+    ...(poster ? (poster.startsWith('http') ? { posterUrl: poster } : { poster }) : {}),
+  };
+}
 
-// Ajoute la sortie et renvoie l'identifiant de l'événement. Une sortie déjà présente n'est pas dupliquée.
-export async function addEvent(item) {
+// Ajoute la sortie à la date de l'entrée et renvoie l'identifiant de l'événement. Une sortie déjà présente
+// n'est pas dupliquée : elle est déplacée à cette date si besoin.
+export async function addEvent(entry, item) {
   const cal = encodeURIComponent(await calendarId());
-  const prop = encodeURIComponent(`sortiesId=${item.id}`);
+  const prop = encodeURIComponent(`sortiesId=${entry.id}`);
   const existing = await api(`/calendars/${cal}/events?privateExtendedProperty=${prop}&maxResults=1`);
-  if (existing.items?.length) return existing.items[0].id;
+  const found = existing.items?.[0];
+  if (found) {
+    if (found.start?.date !== entry.date) await moveEvent(found.id, entry.date);
+    return found.id;
+  }
   const ev = await api(`/calendars/${cal}/events`, {
     method: 'POST',
     body: {
-      summary: eventTitle(item),
+      summary: eventTitle(entry),
       description: eventDetails(item),
-      start: { date: item.date },
-      end: { date: addDays(item.date, 1) },
+      start: { date: entry.date },
+      end: { date: addDays(entry.date, 1) },
       transparency: 'transparent', // ne marque pas la journée comme occupée
       reminders: { useDefault: false, overrides: [] }, // aucune notification
-      colorId: PLATFORM[item.platform].gcal,
-      source: { title: 'Sorties', url: item.url },
-      extendedProperties: { private: { sortiesId: item.id } },
+      colorId: platInfo(entry.platform).gcal,
+      ...(item?.url ? { source: { title: 'Sorties', url: item.url } } : {}),
+      extendedProperties: { private: entryProps(entry) },
     },
   });
   return ev.id;
 }
 
-// Sorties présentes dans l'agenda (id de la sortie -> id de l'événement), quel que soit l'appareil qui les a
-// ajoutées. Les événements supprimés à la main dans Google Agenda n'y sont plus.
+export async function moveEvent(eventId, date) {
+  const cal = encodeURIComponent(await calendarId());
+  await api(`/calendars/${cal}/events/${encodeURIComponent(eventId)}`, {
+    method: 'PATCH', body: { start: { date }, end: { date: addDays(date, 1) } },
+  });
+}
+
+// Sorties présentes dans l'agenda depuis la date `since` (id de la sortie -> entrée du calendrier), quel que
+// soit l'appareil qui les a ajoutées. Les événements supprimés à la main dans Google Agenda n'y sont plus.
 export async function listAdded({ silent = false } = {}) {
   quiet = silent;
   try { return await readAdded(); } finally { quiet = false; }
 }
 async function readAdded() {
   // Les sorties « déjà sorties » remontent jusqu'à 90 jours.
-  const timeMin = encodeURIComponent(new Date(Date.now() - 864e5 * 100).toISOString());
-  const out = {};
+  const since = addDays(today(), -100);
+  const timeMin = encodeURIComponent(new Date(since + 'T00:00:00').toISOString());
+  const remote = {};
   for (const e of await allEvents(await calendarId(), `&timeMin=${timeMin}`)) {
-    const id = e.extendedProperties?.private?.sortiesId;
-    if (id) out[id] = e.id;
+    const entry = entryOf(e);
+    if (entry.id && entry.date) remote[entry.id] = entry;
   }
-  return out;
+  return { remote, since };
 }
 
 export async function removeEvent(eventId) {
@@ -238,12 +277,12 @@ export async function removeEvent(eventId) {
 }
 
 // Lien qui ouvre Google Agenda avec l'événement prérempli (mode sans connexion).
-export function templateUrl(item) {
+export function templateUrl(entry, item) {
   const d = s => s.replaceAll('-', '');
   const q = new URLSearchParams({
     action: 'TEMPLATE',
-    text: eventTitle(item),
-    dates: `${d(item.date)}/${d(addDays(item.date, 1))}`,
+    text: eventTitle(entry),
+    dates: `${d(entry.date)}/${d(addDays(entry.date, 1))}`,
     details: eventDetails(item),
     ctz: 'Europe/Paris',
   });

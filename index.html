@@ -18,7 +18,11 @@
       <h1><img src="icon.svg" alt="" width="28" height="28">Sorties</h1>
       <button id="account" class="account" hidden></button>
     </div>
-    <div class="filters">
+    <nav id="view" class="tabs" aria-label="Affichage">
+      <button data-view="list" aria-pressed="true">Sorties</button>
+      <button data-view="cal" aria-pressed="false">Mon calendrier</button>
+    </nav>
+    <div class="filters" id="filters">
       <input id="q" type="search" placeholder="Rechercher un titre" autocomplete="off" aria-label="Rechercher un titre">
       <div class="row">
         <div id="type" class="seg" role="group" aria-label="Type"></div>
@@ -40,6 +44,43 @@
 
   <p id="stale" class="stale" role="status" hidden></p>
   <main id="list"><p class="empty">Chargement des sorties…</p></main>
+
+  <main id="cal" hidden>
+    <div class="calsearch">
+      <input id="calq" type="search" placeholder="Chercher un film ou une série à ajouter" autocomplete="off" aria-label="Chercher une sortie à ajouter au calendrier">
+      <div id="calres" class="results"></div>
+    </div>
+    <div class="calhead">
+      <button id="prevMonth" class="nav" aria-label="Mois précédent">‹</button>
+      <strong id="month"></strong>
+      <button id="nextMonth" class="nav" aria-label="Mois suivant">›</button>
+      <button id="todayMonth" class="link">Aujourd’hui</button>
+    </div>
+    <div id="grid" class="grid"></div>
+    <h2 id="calDay"></h2>
+    <div id="calList"></div>
+  </main>
+
+  <dialog id="dlg" aria-labelledby="dlgHead">
+    <form id="dlgForm">
+      <h3 id="dlgHead">Ajouter au calendrier</h3>
+      <div id="dlgWhat" class="what"></div>
+      <div id="dlgManual" class="fields">
+        <label>Titre <input id="dlgName" maxlength="200" required autocomplete="off"></label>
+        <div class="row">
+          <label>Type <select id="dlgKind"><option value="serie">Série</option><option value="film">Film</option></select></label>
+          <label>Où <select id="dlgPlat"></select></label>
+        </div>
+      </div>
+      <label class="datef">Date <input id="dlgDate" type="date" required></label>
+      <div id="dlgQuick" class="chips"></div>
+      <p id="dlgNote" class="note"></p>
+      <div class="actions">
+        <button type="button" id="dlgCancel" class="btn">Annuler</button>
+        <button type="submit" id="dlgOk" class="btn primary">Ajouter</button>
+      </div>
+    </form>
+  </dialog>
 
   <footer>
     <p id="updated"></p>

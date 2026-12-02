@@ -22,3 +22,7 @@ export function platformOf(name) {
   const p = PLATFORMS.find(p => p.match && p.match.test(name.trim()));
   return p ? p.key : null;
 }
+
+// Sorties ajoutées à la main au calendrier, sans plateforme suivie. Pas dans PLATFORMS : pas de filtre pour elle.
+export const OTHER = { key: 'other', label: 'Autre', color: '#6B7280', gcal: '8', match: null };
+export const platInfo = key => PLATFORM[key] || OTHER;
