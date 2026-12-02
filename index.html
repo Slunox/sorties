@@ -22,9 +22,11 @@
       <button data-view="list" aria-pressed="true">Sorties</button>
       <button data-view="cal" aria-pressed="false">Mon calendrier</button>
     </nav>
+    <div class="searchbar" id="searchbar">
+      <input id="q" type="search" placeholder="Rechercher un titre" autocomplete="off" aria-label="Rechercher un titre">
+    </div>
     <div class="fold">
     <div class="filters" id="filters">
-      <input id="q" type="search" placeholder="Rechercher un titre" autocomplete="off" aria-label="Rechercher un titre">
       <div class="row">
         <div id="type" class="seg" role="group" aria-label="Type"></div>
         <div id="when" class="seg" role="group" aria-label="Sorties à venir ou déjà sorties"></div>

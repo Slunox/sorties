@@ -48,7 +48,7 @@ a { color: var(--accent); }
   border-bottom: 1px solid var(--line);
   padding: env(safe-area-inset-top) 0 0;
 }
-.bar, .filters, main, footer { max-width: 760px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
+.bar, .searchbar, .filters, main, footer { max-width: 760px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; }
 h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 22px; letter-spacing: -.02em; }
 .account {
@@ -58,13 +58,16 @@ h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 22px; l
 .account.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
 .account.on::before { content: "● "; }
 
-.filters { display: grid; gap: 8px; padding-top: 10px; padding-bottom: 10px; }
+.searchbar { padding-top: 10px; transition: padding .25s ease; }
+.filters { display: grid; gap: 8px; padding-top: 8px; padding-bottom: 10px; }
+/* Menu replié : il reste la recherche. */
+.top.compact .searchbar { padding-bottom: 10px; }
 /* Repli des filtres au défilement vers le bas (main.js), retour en remontant. */
 .fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .25s ease, opacity .2s ease; }
 .fold > .filters { min-height: 0; overflow: hidden; transition: padding .25s ease; }
 .top.compact .fold { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
 .top.compact .fold > .filters { padding-top: 0; padding-bottom: 0; }
-@media (prefers-reduced-motion: reduce) { .fold, .fold > .filters { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .fold, .fold > .filters, .searchbar { transition: none; } }
 input[type=search] {
   width: 100%; border: 1px solid var(--line); background: var(--bg2); color: var(--fg);
   border-radius: 10px; padding: 9px 12px; font: inherit; outline: none;
@@ -151,7 +154,7 @@ footer p { margin: 10px 0 0; }
 .tabs { max-width: 760px; margin: 0 auto; padding: 8px 16px 0; display: flex; gap: 18px; }
 .tabs button { border: 0; background: none; padding: 6px 0 8px; font-size: 15px; font-weight: 600; color: var(--fg2); border-bottom: 2px solid transparent; }
 .tabs button[aria-pressed=true] { color: var(--fg); border-bottom-color: var(--accent); }
-#view + .filters { border-top: 1px solid var(--line); }
+#view + .searchbar { border-top: 1px solid var(--line); }
 
 /* ---------- Mon calendrier ---------- */
 #cal { padding-top: 12px; }

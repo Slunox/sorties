@@ -313,6 +313,7 @@ function setView(v) {
   view = v;
   for (const b of document.querySelectorAll('#view [data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === v));
   $('#filters').hidden = v === 'cal';
+  $('#searchbar').hidden = v === 'cal';
   $('#list').hidden = v === 'cal';
   $('#cal').hidden = v !== 'cal';
   if (v === 'cal') renderCalendar(); else render();
@@ -320,7 +321,7 @@ function setView(v) {
 }
 
 // ---------- En-tête : filtres repliés pendant qu'on fait défiler la liste ----------
-// Vers le bas, les filtres se replient (plus de place sur un téléphone) ; en remontant, ils reviennent.
+// Vers le bas, les filtres se replient (plus de place sur un téléphone), la recherche reste ; en remontant, ils reviennent.
 // L'en-tête est fixe : body garde la place de l'en-tête déplié (--head), mesurée seulement quand il est
 // déplié et immobile, pour que la liste ne saute pas pendant l'animation.
 const head = $('.top');

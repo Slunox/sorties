@@ -88,7 +88,8 @@ function renderDay() {
     : `<p class="hint">Rien ce jour-là. Cherche une sortie ci-dessus pour l’ajouter${matchMedia('(pointer: fine)').matches ? ', ou glisse-la sur un jour' : ''}.</p>`;
 }
 
-// Une sortie du calendrier ; un clic dessus ouvre sa fiche. withDate : la date en tête (liste « À venir »).
+// Une sortie du calendrier ; un clic dessus ouvre sa fiche (où sont « Changer la date » et « Retirer »).
+// withDate : la date en tête (liste « À venir »).
 function row(e, withDate) {
   const it = itemOf(e.id);
   const moved = it && it.date !== e.date ? `Sortie le ${fmt(SHORT_FMT, it.date)}` : '';
@@ -99,7 +100,6 @@ function row(e, withDate) {
     ${thumb(e)}
     <span class="txt"><span class="badge" style="--c:${p.color}">${esc(p.label)}</span>
       <strong>${esc(e.title)}</strong>${meta ? `<span class="meta">${meta}</span>` : ''}</span>
-    ${withDate ? '' : `<span class="acts"><button class="link" data-move="${esc(e.id)}">Changer la date</button><button class="link" data-remove="${esc(e.id)}">Retirer</button></span>`}
   </div>`;
 }
 const itemOf = id => ctx.items().find(it => it.id === id);
