@@ -12,6 +12,8 @@ const POSTER = 'https://image.tmdb.org/t/p/w92';
 const MONTH_FMT = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
 const DAY_FMT = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 const SHORT_FMT = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
+const WD_FMT = new Intl.DateTimeFormat('fr-FR', { weekday: 'short' });
+const POSTER_BIG = 'https://image.tmdb.org/t/p/w185';
 const fmt = (f, iso) => f.format(new Date(iso + 'T12:00:00'));
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -26,17 +28,23 @@ export function initCalendar(context) {
   $('#calq').addEventListener('input', renderResults);
   $('#cal').addEventListener('click', onClick);
   $('#cal').addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
     const day = e.target.closest?.('.day');
-    if (day && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); select(day.dataset.date); }
+    const open = e.target.matches?.('[data-open]') && e.target;
+    if (open) { e.preventDefault(); openSheet(open.dataset.open); }
+    else if (day) { e.preventDefault(); select(day.dataset.date); }
   });
   setupDrag();
   setupDialog();
+  setupSheet();
+  setupSwipe();
 }
 
 export function renderCalendar() {
   if (!ctx) return;
   renderGrid();
   renderDay();
+  renderNext();
   renderResults();
 }
 
@@ -76,18 +84,102 @@ function renderDay() {
   const list = agenda.onDay(selected).sort((a, b) => a.title.localeCompare(b.title, 'fr'));
   const t = today();
   $('#calDay').textContent = selected === t ? 'Aujourd’hui' : cap(fmt(DAY_FMT, selected));
-  const items = new Map(ctx.items().map(it => [it.id, it]));
-  $('#calList').innerHTML = list.length ? list.map(e => {
-    const it = items.get(e.id);
-    const moved = it && it.date !== e.date ? `Sortie le ${fmt(SHORT_FMT, it.date)}` : '';
-    const meta = [it?.label, e.network, moved, e.eventId ? '' : 'Sur cet appareil'].filter(Boolean).map(esc).join(' · ');
-    return `<div class="crow" data-entry="${esc(e.id)}" draggable="true">
-      ${thumb(e)}
-      <span class="txt"><span class="badge" style="--c:${platInfo(e.platform).color}">${esc(platInfo(e.platform).label)}</span>
-        <strong>${esc(e.title)}</strong>${meta ? `<span class="meta">${meta}</span>` : ''}</span>
-      <span class="acts"><button class="link" data-move="${esc(e.id)}">Changer la date</button><button class="link" data-remove="${esc(e.id)}">Retirer</button></span>
+  $('#calList').innerHTML = list.length ? list.map(e => row(e, false)).join('')
+    : `<p class="hint">Rien ce jour-là. Cherche une sortie ci-dessus pour l’ajouter${matchMedia('(pointer: fine)').matches ? ', ou glisse-la sur un jour' : ''}.</p>`;
+}
+
+// Une sortie du calendrier ; un clic dessus ouvre sa fiche. withDate : la date en tête (liste « À venir »).
+function row(e, withDate) {
+  const it = itemOf(e.id);
+  const moved = it && it.date !== e.date ? `Sortie le ${fmt(SHORT_FMT, it.date)}` : '';
+  const meta = [it?.label, e.network, moved, e.eventId ? '' : 'Sur cet appareil'].filter(Boolean).map(esc).join(' · ');
+  const p = platInfo(e.platform);
+  return `<div class="crow" data-entry="${esc(e.id)}" data-open="${esc(e.id)}" draggable="true" role="button" tabindex="0">
+    ${withDate ? `<span class="when"><b>${esc(fmt(WD_FMT, e.date))}</b>${+e.date.slice(8)}</span>` : ''}
+    ${thumb(e)}
+    <span class="txt"><span class="badge" style="--c:${p.color}">${esc(p.label)}</span>
+      <strong>${esc(e.title)}</strong>${meta ? `<span class="meta">${meta}</span>` : ''}</span>
+    ${withDate ? '' : `<span class="acts"><button class="link" data-move="${esc(e.id)}">Changer la date</button><button class="link" data-remove="${esc(e.id)}">Retirer</button></span>`}
+  </div>`;
+}
+const itemOf = id => ctx.items().find(it => it.id === id);
+
+// ---------- À venir : les prochaines sorties du calendrier, sans avoir à parcourir les mois ----------
+const NEXT_MAX = 30;
+function renderNext() {
+  const t = today();
+  const week = addDays(t, 6);
+  const list = agenda.all().filter(e => e.date >= t).sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, 'fr'));
+  if (!list.length) {
+    $('#calNext').innerHTML = `<h2>À venir</h2><p class="hint">Rien de prévu. Ajoute des sorties depuis la liste ou avec la recherche ci-dessus.</p>`;
+    return;
+  }
+  const soon = list.filter(e => e.date <= week);
+  const later = list.filter(e => e.date > week).slice(0, Math.max(0, NEXT_MAX - soon.length));
+  const rest = list.length - soon.length - later.length;
+  $('#calNext').innerHTML =
+    (soon.length ? `<h2>Cette semaine <small>${soon.length}</small></h2><div class="clist">${soon.map(e => row(e, true)).join('')}</div>` : '') +
+    (later.length ? `<h2>Plus tard <small>${list.length - soon.length}</small></h2><div class="clist">${later.map(e => row(e, true)).join('')}</div>` : '') +
+    (rest > 0 ? `<p class="hint">Et ${rest} autre${rest > 1 ? 's' : ''} : parcours les mois pour les voir.</p>` : '');
+}
+
+// ---------- Fiche d'une sortie du calendrier ----------
+function openSheet(id) {
+  const e = agenda.get(id);
+  if (!e) return;
+  const it = itemOf(id);
+  const p = platInfo(e.platform);
+  const img = e.poster ? POSTER_BIG + e.poster : (it?.poster ? POSTER_BIG + it.poster : e.posterUrl || it?.posterUrl);
+  const meta = [it?.label, e.network, it?.genres?.slice(0, 3).join(', ')].filter(Boolean).map(esc).join(' · ');
+  const now = (it?.now || []).filter(n => n !== p.label);
+  const moved = it && it.date !== e.date ? ` · sortie le ${fmt(SHORT_FMT, it.date)}` : '';
+  $('#sheetBody').innerHTML = `
+    <div class="shead">
+      ${img ? `<img src="${esc(img)}" alt="">` : `<span class="noimg">${e.kind === 'film' ? '🎬' : '📺'}</span>`}
+      <div class="txt"><span class="badge" style="--c:${p.color}">${esc(p.label)}</span>
+        <h3 id="sheetTitle">${esc(e.title)}</h3>${meta ? `<span class="meta">${meta}</span>` : ''}</div>
+      <button class="x" data-close aria-label="Fermer">×</button>
+    </div>
+    <p class="sdate">📅 ${esc(cap(fmt(DAY_FMT, e.date)))}${esc(moved)}${e.eventId ? '' : ' · sur cet appareil'}</p>
+    ${it?.original ? `<p class="orig">${esc(it.original)}</p>` : ''}
+    ${it ? `<p>${esc(it.overview || 'Pas encore de résumé.')}</p>` : '<p class="hint">Sortie ajoutée à la main.</p>'}
+    ${now.length ? `<p class="now">Disponible sur ${now.map(esc).join(', ')}</p>` : ''}
+    ${it ? `<p class="links">${it.runtime ? `${Math.floor(it.runtime / 60)} h ${String(it.runtime % 60).padStart(2, '0')} · ` : ''}${it.trailer ? `<a href="https://www.youtube.com/watch?v=${encodeURIComponent(it.trailer)}" target="_blank" rel="noopener">▶ Bande-annonce</a> · ` : ''}<a href="${esc(it.url)}" target="_blank" rel="noopener">Voir la fiche</a></p>` : ''}
+    <div class="actions">
+      <button class="btn" data-remove="${esc(id)}">Retirer</button>
+      <button class="btn primary" data-move="${esc(id)}">Changer la date</button>
     </div>`;
-  }).join('') : `<p class="hint">Rien ce jour-là. Cherche une sortie ci-dessus pour l’ajouter${matchMedia('(pointer: fine)').matches ? ', ou glisse-la sur un jour' : ''}.</p>`;
+  $('#sheet').showModal();
+}
+
+function setupSheet() {
+  const sheet = $('#sheet');
+  sheet.addEventListener('click', e => {
+    if (e.target === sheet || e.target.closest('[data-close]')) return sheet.close();
+    const move = e.target.closest('[data-move]');
+    const rm = e.target.closest('[data-remove]');
+    if (move) { sheet.close(); openDialog({ entry: agenda.get(move.dataset.move) }); }
+    if (rm) { sheet.close(); ctx.remove(rm.dataset.remove); }
+  });
+}
+
+// ---------- Glisser le doigt sur le mois : mois suivant ou précédent ----------
+function setupSwipe() {
+  const grid = $('#grid');
+  let start = null;
+  grid.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    start = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+  }, { passive: true });
+  grid.addEventListener('touchend', e => {
+    if (!start) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x, dy = t.clientY - start.y;
+    start = null;
+    // Un geste franc et plutôt horizontal ; un défilement vertical de la page ne change pas de mois.
+    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    shiftMonth(dx < 0 ? 1 : -1);
+  }, { passive: true });
 }
 
 function thumb(x) {
@@ -132,6 +224,11 @@ function onClick(e) {
   const res = t.closest('[data-item]');
   if (res) return openDialog({ item: ctx.items().find(it => it.id === res.dataset.item), date: selected });
   if (t.closest('[data-manual]')) return openDialog({ manual: $('#calq').value.trim(), date: selected });
+  const open = t.closest('[data-open]');
+  if (open) return openSheet(open.dataset.open);
+  // Titre dans une case du mois (ordinateur) : sa fiche. Sur téléphone ce sont des pastilles, le clic choisit le jour.
+  const ev = t.closest('.ev');
+  if (ev && matchMedia('(min-width: 561px)').matches) { select(ev.closest('.day').dataset.date); return openSheet(ev.dataset.entry); }
   const day = t.closest('.day');
   if (day) return select(day.dataset.date);
 }
@@ -141,6 +238,11 @@ function shiftMonth(n) {
   d.setMonth(d.getMonth() + n);
   month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   renderGrid();
+  // Petit glissement dans le sens du changement.
+  const grid = $('#grid');
+  grid.classList.remove('from-left', 'from-right');
+  void grid.offsetWidth;
+  grid.classList.add(n > 0 ? 'from-right' : 'from-left');
 }
 
 // ---------- Glisser-déposer (souris) ----------
