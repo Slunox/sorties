@@ -158,6 +158,10 @@ footer p { margin: 10px 0 0; }
 
 /* ---------- Mon calendrier ---------- */
 #cal { padding-top: 12px; }
+/* Les animations de changement de mois, semaine ou jour partent de côté : rien ne doit dépasser de l’écran
+   (sinon des barres de défilement apparaissent et l’en-tête bouge). */
+#cal { overflow-x: hidden; overflow-x: clip; }
+body { overflow-x: hidden; overflow-x: clip; }
 .calsearch { position: relative; }
 .results { display: grid; gap: 6px; margin-top: 8px; }
 .results:empty { display: none; }
