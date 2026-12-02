@@ -18,15 +18,21 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DAYS = 90; // jours à venir
 const PAST = 90; // jours déjà passés (« Déjà sortis »)
 
+// Accepte la clé telle qu'on la colle souvent dans le secret GitHub : avec des espaces ou des retours à la ligne,
+// précédée de « TMDB_API_KEY= », entre guillemets.
+const cleanKey = s => s.trim().replace(/^TMDB_API_KEY\s*=\s*/, '').replace(/^(?:Bearer\s+)?["']?|["']?$/g, '').trim();
 function apiKey() {
-  if (process.env.TMDB_API_KEY) return process.env.TMDB_API_KEY;
+  if (process.env.TMDB_API_KEY?.trim()) return cleanKey(process.env.TMDB_API_KEY);
   try {
     const m = readFileSync(join(ROOT, '.env'), 'utf8').match(/^TMDB_API_KEY=(.+)$/m);
-    if (m) return m[1].trim();
+    if (m) return cleanKey(m[1]);
   } catch { /* pas de .env */ }
   throw new Error('TMDB_API_KEY manquante (variable d’environnement ou fichier .env)');
 }
 const KEY = apiKey();
+// TMDB donne deux identifiants : la « clé d'API » (32 caractères) et le « jeton d'accès en lecture » (long, commence
+// par « eyJ »). Les deux marchent : la clé dans l'adresse, le jeton dans l'en-tête Authorization.
+const TOKEN = KEY.startsWith('eyJ');
 
 // ---------- Dates (en heure de Paris) ----------
 const parisToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
@@ -39,18 +45,21 @@ const inRange = d => !!d && d >= FROM && d <= TO;
 
 // ---------- Réseau ----------
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function getJSON(url, tries = 4) {
+async function getJSON(url, tries = 4, headers = {}) {
   for (let i = 0; ; i++) {
-    const res = await fetch(url);
+    const res = await fetch(url, { headers });
     if (res.ok) return res.json();
     if (res.status === 404) return null;
+    if (res.status === 401 && url.includes('themoviedb')) {
+      throw new Error(`TMDB refuse la clé (401). Vérifie le secret TMDB_API_KEY : la « clé d'API » (32 caractères) ou le « jeton d'accès en lecture » de https://www.themoviedb.org/settings/api (${KEY.length} caractères reçus).`);
+    }
     if (i >= tries || ![429, 500, 502, 503, 504].includes(res.status)) throw new Error(`${res.status} ${url.replace(KEY, '***')}`);
     await sleep(1000 * (i + 1) * (res.status === 429 ? 3 : 1));
   }
 }
 const tmdb = (path, params = {}) => {
-  const q = new URLSearchParams({ api_key: KEY, language: 'fr-FR', ...params });
-  return getJSON(`https://api.themoviedb.org/3${path}?${q}`);
+  const q = new URLSearchParams({ ...(TOKEN ? {} : { api_key: KEY }), language: 'fr-FR', ...params });
+  return getJSON(`https://api.themoviedb.org/3${path}?${q}`, 4, TOKEN ? { Authorization: `Bearer ${KEY}` } : {});
 };
 // TVmaze : 20 appels par 10 secondes au maximum.
 let lastMaze = 0;
