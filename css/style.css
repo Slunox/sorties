@@ -34,13 +34,15 @@ body {
   color: var(--fg);
   font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   -webkit-tap-highlight-color: transparent;
+  padding-top: var(--head, 230px);
 }
 button { font: inherit; color: inherit; cursor: pointer; }
 a { color: var(--accent); }
 
 /* ---------- En-tête et filtres ---------- */
+/* En-tête fixe : quand les filtres se replient, la liste ne bouge pas (la place est réservée par body). */
 .top {
-  position: sticky; top: 0; z-index: 10;
+  position: fixed; top: 0; left: 0; right: 0; z-index: 10;
   background: color-mix(in srgb, var(--bg) 92%, transparent);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
@@ -57,6 +59,12 @@ h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 22px; l
 .account.on::before { content: "● "; }
 
 .filters { display: grid; gap: 8px; padding-top: 10px; padding-bottom: 10px; }
+/* Repli des filtres au défilement vers le bas (main.js), retour en remontant. */
+.fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .25s ease, opacity .2s ease; }
+.fold > .filters { min-height: 0; overflow: hidden; transition: padding .25s ease; }
+.top.compact .fold { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
+.top.compact .fold > .filters { padding-top: 0; padding-bottom: 0; }
+@media (prefers-reduced-motion: reduce) { .fold, .fold > .filters { transition: none; } }
 input[type=search] {
   width: 100%; border: 1px solid var(--line); background: var(--bg2); color: var(--fg);
   border-radius: 10px; padding: 9px 12px; font: inherit; outline: none;

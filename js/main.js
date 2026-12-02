@@ -319,6 +319,41 @@ function setView(v) {
   window.scrollTo(0, 0);
 }
 
+// ---------- En-tête : filtres repliés pendant qu'on fait défiler la liste ----------
+// Vers le bas, les filtres se replient (plus de place sur un téléphone) ; en remontant, ils reviennent.
+// L'en-tête est fixe : body garde la place de l'en-tête déplié (--head), mesurée seulement quand il est
+// déplié et immobile, pour que la liste ne saute pas pendant l'animation.
+const head = $('.top');
+let animating = false;
+function measureHead() {
+  if (!head.classList.contains('compact') && !animating) document.body.style.setProperty('--head', head.offsetHeight + 'px');
+}
+new ResizeObserver(measureHead).observe(head);
+$('.fold').addEventListener('transitionend', e => {
+  if (e.propertyName !== 'grid-template-rows') return;
+  animating = false;
+  measureHead();
+});
+function setCompact(on) {
+  if (head.classList.contains('compact') === on) return;
+  animating = matchMedia('(prefers-reduced-motion: no-preference)').matches;
+  head.classList.toggle('compact', on);
+}
+let lastY = scrollY, ticking = false;
+addEventListener('scroll', () => {
+  if (ticking) return;
+  ticking = true;
+  requestAnimationFrame(() => {
+    ticking = false;
+    const y = scrollY;
+    // Près du haut, en saisie dans la recherche, ou sur le calendrier : filtres visibles.
+    if (y < 80 || view === 'cal' || document.activeElement === $('#q')) { setCompact(false); lastY = y; return; }
+    if (Math.abs(y - lastY) < 8) return; // petits mouvements du doigt : on ne bouge pas
+    setCompact(y > lastY);
+    lastY = y;
+  });
+}, { passive: true });
+
 initCalendar({
   items: () => data?.items || [],
   add: addEntry,
