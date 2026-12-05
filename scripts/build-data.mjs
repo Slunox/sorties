@@ -191,15 +191,32 @@ function showPlatform(show) {
   for (const n of show.networks || []) { const p = platformOf(n.name); if (p) return { platform: p, network: n.name }; }
   return null;
 }
-function seriesItem(show, season, date, platform, network) {
+// Sort-elle en France ? Les plateformes suivies diffusent aussi des séries réservées à d'autres pays
+// (« Quiz from God » : Prime Video au Japon, pas en France). TMDB dit où une série se regarde, pays par pays :
+//  - disponible en France sur une plateforme suivie : oui (sur celle-là) ;
+//  - déjà sortie, disponible ailleurs mais pas en France : non ;
+//  - pas encore sortie (TMDB la liste parfois déjà dans son pays d'origine) : oui seulement si elle a un titre
+//    ou un résumé en français.
+// Les chaînes françaises (TF1, France 2…) sont toujours gardées.
+function franceOf(show, platform, date) {
+  if (platform === 'tv') return { platform };
+  const wp = show['watch/providers']?.results || {};
+  const fr = ['flatrate', 'ads', 'free'].flatMap(k => wp.FR?.[k] || []).map(p => platformOf(p.provider_name)).filter(k => k && k !== 'tv');
+  if (fr.length) return fr.includes(platform) ? { platform } : { platform: fr[0] };
+  if (Object.keys(wp).length && date <= TODAY) return { platform, notFr: true };
+  const french = (show.translations?.translations || []).some(t => t.iso_639_1 === 'fr' && (t.data?.name || t.data?.overview));
+  return { platform, notFr: !french || undefined };
+}
+function seriesItem(show, season, date, platform0, network) {
   const { title, overview } = texts(show, 'name');
+  const { platform, notFr } = franceOf(show, platform0, date);
   return {
     id: `t${show.id}-s${season}`, kind: 'serie', title,
     original: show.original_name !== title ? show.original_name : undefined,
     date, platform, network: platform === 'tv' ? network : undefined, season, label: seasonLabel(season),
     genres: genresOf(show.genres), overview: clip(overview), poster: show.poster_path || undefined,
     popularity: Math.round(show.popularity * 10) / 10, url: `https://www.themoviedb.org/tv/${show.id}`,
-    trailer: season === 1 ? trailerOf(show) : undefined,
+    trailer: season === 1 ? trailerOf(show) : undefined, notFr,
   };
 }
 
@@ -208,7 +225,7 @@ async function series() {
     with_networks: TMDB_NETWORKS, 'air_date.gte': gte, 'air_date.lte': lte, sort_by: 'popularity.desc',
   }, 15)))).flat();
   const shows = new Map(); // id TMDB -> détails
-  const details = await pool([...new Set(found.map(s => s.id))], 8, id => tmdb(`/tv/${id}`, { append_to_response: 'translations,videos', include_video_language: 'fr,en' }));
+  const details = await pool([...new Set(found.map(s => s.id))], 8, id => tmdb(`/tv/${id}`, { append_to_response: 'translations,videos,watch/providers', include_video_language: 'fr,en' }));
   const items = new Map();
   for (const show of details) {
     if (!show || show.genres.some(g => SKIP_TV_GENRES.has(g.id))) continue;
@@ -253,7 +270,7 @@ async function series() {
     if (id) {
       // Une saison « 2026 » chez TVmaze n'a pas de sens pour TMDB : on la garde seulement si TMDB n'a rien.
       if (already(it => it.id.startsWith(`t${id}-s`), date)) return;
-      const show = shows.get(id) || await tmdb(`/tv/${id}`, { append_to_response: 'translations,videos', include_video_language: 'fr,en' });
+      const show = shows.get(id) || await tmdb(`/tv/${id}`, { append_to_response: 'translations,videos,watch/providers', include_video_language: 'fr,en' });
       if (show && !show.genres.some(g => SKIP_TV_GENRES.has(g.id))) {
         const season = e.season > 1900 ? (show.seasons?.filter(s => s.season_number > 0).length || 1) : e.season;
         const it = seriesItem(show, season, date, platform);
@@ -266,6 +283,7 @@ async function series() {
       season: e.season, label: e.season > 1900 ? 'Nouvelle saison' : seasonLabel(e.season),
       genres: [...new Set(sh.genres.map(g => MAZE_GENRES[g]).filter(Boolean))], overview: clip(sh.summary),
       posterUrl: sh.image?.medium || undefined, popularity: 0, url: sh.url,
+      notFr: true, // inconnue de TMDB : rien ne dit qu'elle sort en France
     };
     items.set(it.id, it);
   });
@@ -282,4 +300,5 @@ mkdirSync(join(ROOT, 'data'), { recursive: true });
 writeFileSync(join(ROOT, 'data', 'releases.json'), JSON.stringify(out));
 const count = k => items.filter(i => i.platform === k).length;
 console.log(`${items.length} sorties du ${FROM} au ${TO} (${films.length} films, ${shows.length} séries) en ${Math.round((Date.now() - t0) / 1000)} s`);
+console.log(`${items.filter(i => i.notFr).length} séries sans sortie en France connue`);
 console.log(['cinema', 'netflix', 'prime', 'disney', 'canal', 'apple', 'hbo', 'paramount', 'tv'].map(k => `${k} ${count(k)}`).join(' · '));

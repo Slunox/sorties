@@ -39,13 +39,18 @@ async function loadData() {
   renderCalendar();
 }
 
+// Test : « France » coché, on cache les séries dont rien ne dit qu'elles sortent en France (notFr, voir build-data).
+const K_FRONLY = 'sorties.frOnly';
+let frOnly = load(K_FRONLY, false);
+const shownItems = () => (data?.items || []).filter(it => !frOnly || !it.notFr);
+
 function visibleItems() {
   const t = today();
   const past = filters.when === 'past';
   const from = past ? addDays(t, -filters.days) : t;
   const to = past ? addDays(t, -1) : addDays(t, filters.days);
   const q = fold(filters.q.trim());
-  const list = data.items.filter(it =>
+  const list = shownItems().filter(it =>
     it.date >= from && it.date <= to &&
     (filters.type === 'all' || it.kind === filters.type) &&
     (!filters.platforms.length || filters.platforms.includes(it.platform)) &&
@@ -308,6 +313,13 @@ $('#q').addEventListener('input', e => {
   searchTimer = setTimeout(render, 150);
 });
 $('#onlyAdded').addEventListener('change', e => setFilters({ onlyAdded: e.target.checked }));
+$('#frOnly').checked = frOnly;
+$('#frOnly').addEventListener('change', e => {
+  frOnly = e.target.checked;
+  save(K_FRONLY, frOnly);
+  render();
+  if (view === 'cal') renderCalendar();
+});
 
 function setView(v) {
   view = v;
@@ -356,7 +368,7 @@ addEventListener('scroll', () => {
 }, { passive: true });
 
 initCalendar({
-  items: () => data?.items || [],
+  items: shownItems,
   add: addEntry,
   move: moveEntry,
   remove: removeEntry,

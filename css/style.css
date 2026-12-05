@@ -51,6 +51,9 @@ a { color: var(--accent); }
 .bar, .searchbar, .filters, main, footer { max-width: 760px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; }
 h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 22px; letter-spacing: -.02em; }
+/* Case de test « France seulement » */
+.frtest { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: 13px; color: var(--fg2); white-space: nowrap; cursor: pointer; }
+.frtest input { margin: 0; accent-color: var(--accent); }
 .account {
   border: 1px solid var(--line); background: var(--bg2); border-radius: 999px;
   padding: 6px 12px; font-size: 13px; white-space: nowrap;
