@@ -128,16 +128,30 @@ function card(it) {
 const ICON_ADD = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4M12 12.5v5M9.5 15h5"/></svg>';
 const ICON_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4M9 15l2 2 4-4"/></svg>';
 
-function render() {
+// La liste s'affiche par morceaux : PAGE sorties d'abord, les suivantes quand on approche du bas.
+// Sur « 1 an », dessiner les 2 000 cartes d'un coup faisait ramer un téléphone.
+const PAGE = 40;
+let pending = []; // sorties pas encore affichées
+let shown = 0;
+let dayCount = new Map();
+const moreObserver = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) more(); }, { rootMargin: '1200px 0px' });
+
+// keep : redessine sans revenir aux PAGE premières (synchro Google, ajout…), pour ne pas faire sauter la page.
+function render(keep = false) {
   if (!data) return;
   const items = visibleItems();
+  const want = keep ? Math.max(PAGE, shown) : PAGE;
+  moreObserver.disconnect();
+  shown = 0;
   if (!items.length) {
+    pending = [];
     $('#list').innerHTML = `<p class="empty">${filters.onlyAdded ? 'Aucune sortie ajoutée à l’agenda pour cette période.' : 'Aucune sortie ne correspond à ces filtres.'}</p>`;
   } else {
-    const days = new Map();
-    for (const it of items) days.set(it.date, [...(days.get(it.date) || []), it]);
-    $('#list').innerHTML = [...days].map(([d, list]) =>
-      `<section><h2>${esc(dayTitle(d))} <small>${list.length}</small></h2>${list.map(card).join('')}</section>`).join('');
+    dayCount = new Map();
+    for (const it of items) dayCount.set(it.date, (dayCount.get(it.date) || 0) + 1);
+    pending = items;
+    $('#list').innerHTML = '<div class="sentinel"></div>';
+    more(want);
   }
   $('#count').textContent = `${items.length} sortie${items.length > 1 ? 's' : ''}`;
   const when = new Date(data.generated).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
@@ -146,6 +160,28 @@ function render() {
   const stale = Date.now() - new Date(data.generated) > 2 * 864e5;
   $('#stale').hidden = !stale;
   if (stale) $('#stale').textContent = `Sorties du ${when}, pas à jour : de nouvelles sorties peuvent manquer.`;
+}
+
+function more(n = PAGE) {
+  const list = $('#list');
+  const sentinel = list.querySelector('.sentinel');
+  if (!sentinel) return;
+  const chunk = pending.slice(0, n);
+  pending = pending.slice(n);
+  shown += chunk.length;
+  // Sorties regroupées par jour ; une journée commencée dans le morceau précédent continue dans sa section.
+  const groups = [];
+  for (const it of chunk) {
+    const g = groups[groups.length - 1];
+    if (g && g.date === it.date) g.items.push(it); else groups.push({ date: it.date, items: [it] });
+  }
+  const last = sentinel.previousElementSibling;
+  if (groups.length && last?.dataset.day === groups[0].date) last.insertAdjacentHTML('beforeend', groups.shift().items.map(card).join(''));
+  sentinel.insertAdjacentHTML('beforebegin', groups.map(g =>
+    `<section data-day="${g.date}"><h2>${esc(dayTitle(g.date))} <small>${dayCount.get(g.date)}</small></h2>${g.items.map(card).join('')}</section>`).join(''));
+  // Observé à nouveau : si le bas est encore proche (grand écran), l'observateur rappelle tout de suite more().
+  moreObserver.unobserve(sentinel);
+  if (pending.length) moreObserver.observe(sentinel); else sentinel.remove();
 }
 
 function refreshCard(id) {
@@ -169,7 +205,7 @@ function toast(msg, isError) {
 const useGoogle = () => cal.apiMode() && (cal.isConnected() || cal.hasConsented());
 
 function refreshAll(id) {
-  if (filters.onlyAdded) render(); else refreshCard(id);
+  if (filters.onlyAdded) render(true); else refreshCard(id);
   if (view === 'cal') renderCalendar();
 }
 
@@ -265,7 +301,7 @@ async function syncAdded() {
       agenda.put({ ...agenda.get(e.id), eventId });
     }
   } catch { /* on garde ce que l'on sait */ }
-  render();
+  render(true);
   renderCalendar();
 }
 cal.whenConnected(syncAdded);
