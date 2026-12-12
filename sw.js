@@ -1,12 +1,14 @@
 // Réseau d'abord : avec du réseau, toujours la dernière version (et les dernières sorties) ;
 // sans réseau, l'appli s'ouvre avec la copie gardée en mémoire.
 // À modifier seulement pour ajouter un fichier à FILES (indispensable au mode hors ligne).
-const CACHE = 'sorties-1';
+// Nouvelle icône : changer le ?v= des icônes ici, dans index.html et le manifeste (Chrome ne met à jour
+// l'icône d'une appli installée que si son adresse change).
+const CACHE = 'sorties-2';
 // Affiches à part : gardées d'une version à l'autre de l'appli, limitées aux plus récentes.
 const IMG_CACHE = 'sorties-img';
 const IMG_MAX = 400;
 const FILES = [
-  './', 'index.html', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'icon-maskable-512.png',
+  './', 'index.html', 'manifest.webmanifest', 'icon.svg?v=2', 'icon-192.png?v=2', 'icon-512.png?v=2', 'apple-touch-icon.png?v=2', 'icon-maskable-512.png?v=2',
   'css/style.css', 'js/main.js', 'js/config.js', 'js/util.js', 'js/platforms.js', 'js/calendar.js', 'js/agenda.js', 'js/calview.js', 'js/draw.js',
   'data/releases.json',
 ];
