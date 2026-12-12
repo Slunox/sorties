@@ -22,6 +22,7 @@
     <nav id="view" class="tabs" aria-label="Affichage">
       <button data-view="list" aria-pressed="true">Sorties</button>
       <button data-view="cal" aria-pressed="false">Mon calendrier</button>
+      <button data-view="draw" aria-pressed="false">Tirage</button>
     </nav>
     <div class="searchbar" id="searchbar">
       <input id="q" type="search" placeholder="Rechercher un titre" autocomplete="off" aria-label="Rechercher un titre">
@@ -71,6 +72,24 @@
     <h2 id="calDay"></h2>
     <div id="calList"></div>
     <div id="calNext"></div>
+  </main>
+
+  <main id="draw" hidden>
+    <div class="drawf">
+      <div id="drawType" class="seg" role="group" aria-label="Type"></div>
+      <p class="lbl">Années</p>
+      <div id="drawYears" class="chips" role="group" aria-label="Années de sortie"></div>
+      <p class="lbl">Genres</p>
+      <div id="drawGenres" class="chips" role="group" aria-label="Genres"></div>
+      <p class="lbl">Plateformes</p>
+      <div id="drawPlats" class="chips" role="group" aria-label="Plateformes"></div>
+      <label class="check"><input id="drawGood" type="checkbox"> Seulement les bien notés (7/10 et plus)</label>
+    </div>
+    <div class="drawgo">
+      <button id="drawBtn" class="btn primary">🎲 Tirer au sort</button>
+      <span id="drawCount" class="count"></span>
+    </div>
+    <div id="drawRes" aria-live="polite"></div>
   </main>
 
   <dialog id="sheet" class="sheet" aria-labelledby="sheetTitle"><div id="sheetBody"></div></dialog>

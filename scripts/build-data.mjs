@@ -1,4 +1,5 @@
-// Prépare data/releases.json : les sorties en France, des 90 derniers jours aux 90 prochains.
+// Prépare data/releases.json : les sorties en France, de l'année passée à l'année qui vient ;
+// et data/catalog.json : ce qu'on peut regarder maintenant sur les plateformes suivies (pour le tirage au sort).
 //   node scripts/build-data.mjs
 // La clé TMDB vient de la variable d'environnement TMDB_API_KEY, ou du fichier .env (jamais versionné).
 // Lancé chaque nuit par GitHub Actions (.github/workflows/data.yml).
@@ -15,8 +16,9 @@ import { fileURLToPath } from 'node:url';
 import { platformOf, PLATFORM } from '../js/platforms.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const DAYS = 90; // jours à venir
-const PAST = 90; // jours déjà passés (« Déjà sortis »)
+mkdirSync(join(ROOT, 'data'), { recursive: true });
+const DAYS = 365; // jours à venir
+const PAST = 365; // jours déjà passés (« Déjà sortis »)
 
 // Accepte la clé telle qu'on la colle souvent dans le secret GitHub : avec des espaces ou des retours à la ligne,
 // précédée de « TMDB_API_KEY= », entre guillemets.
@@ -40,7 +42,11 @@ const addDays = (d, n) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t
 const TODAY = parisToday();
 const FROM = addDays(TODAY, -PAST);
 const TO = addDays(TODAY, DAYS);
-const PERIODS = [[FROM, addDays(TODAY, -1)], [TODAY, TO]];
+// Recherches TMDB par tranches de trois mois : chacune a son plafond de pages, ainsi les mois les plus chargés ne
+// prennent pas la place des autres. Le passé et l'avenir sont découpés à partir d'aujourd'hui.
+const PERIODS = [];
+for (let d = TODAY; d <= TO; d = addDays(d, 91)) PERIODS.push([d, d < addDays(TO, -91) ? addDays(d, 90) : TO]);
+for (let d = addDays(TODAY, -1); d >= FROM; d = addDays(d, -91)) PERIODS.push([addDays(d, -90) > FROM ? addDays(d, -90) : FROM, d]);
 const inRange = d => !!d && d >= FROM && d <= TO;
 
 // ---------- Réseau ----------
@@ -121,8 +127,7 @@ const clip = (s, n = 450) => {
 
 // ---------- Films ----------
 async function movies() {
-  // Passé et à venir demandés séparément : chacun a son plafond de pages, et les sorties passées
-  // (plus connues) ne prennent pas la place des prochaines.
+  // Tranche par tranche (PERIODS) : les sorties passées, plus connues, ne prennent pas la place des prochaines.
   const lists = await Promise.all(PERIODS.flatMap(([gte, lte]) => {
     const range = { region: 'FR', 'release_date.gte': gte, 'release_date.lte': lte, sort_by: 'popularity.desc' };
     return [
@@ -290,13 +295,60 @@ async function series() {
   return [...items.values()];
 }
 
+// ---------- Catalogue du tirage au sort ----------
+// Films et séries à regarder maintenant en France avec un abonnement à une plateforme suivie : les plus populaires
+// de chacune, assez notés pour qu'on sache ce qu'ils valent. Les listes de TMDB suffisent, sans appel par titre.
+const CATALOG_PAGES = 15; // 20 titres par page, par plateforme et par type
+async function catalog() {
+  const [mg, tg, mp, tp] = await Promise.all([
+    tmdb('/genre/movie/list'), tmdb('/genre/tv/list'),
+    tmdb('/watch/providers/movie', { watch_region: 'FR' }), tmdb('/watch/providers/tv', { watch_region: 'FR' }),
+  ]);
+  const genreName = new Map([...mg.genres, ...tg.genres].map(g => [g.id, g]));
+  // Identifiants TMDB de chaque plateforme (« Netflix » et « Netflix Standard with Ads »…). Les chaînes vendues
+  // par une autre plateforme (« MUBI Amazon Channel ») ne comptent pas.
+  const providers = {};
+  for (const p of [...mp.results, ...tp.results]) {
+    const k = platformOf(p.provider_name);
+    if (k && k !== 'tv' && !/channel/i.test(p.provider_name)) (providers[k] ||= new Set()).add(p.provider_id);
+  }
+  const items = new Map();
+  for (const kind of ['movie', 'tv']) {
+    for (const [plat, ids] of Object.entries(providers)) {
+      const list = await discoverAll(`/discover/${kind}`, {
+        watch_region: 'FR', with_watch_providers: [...ids].join('|'), with_watch_monetization_types: 'flatrate',
+        sort_by: 'popularity.desc', 'vote_count.gte': kind === 'movie' ? 100 : 30,
+      }, CATALOG_PAGES);
+      for (const x of list) {
+        const id = `c${kind === 'movie' ? 'm' : 't'}${x.id}`;
+        const seen = items.get(id);
+        if (seen) { if (!seen.platforms.includes(plat)) seen.platforms.push(plat); continue; }
+        let title = kind === 'movie' ? x.title : x.name;
+        const original = kind === 'movie' ? x.original_title : x.original_name;
+        if (!LATIN.test(title)) title = LATIN.test(original) ? original : null;
+        const year = +(kind === 'movie' ? x.release_date : x.first_air_date)?.slice(0, 4);
+        if (!title || !year) continue;
+        items.set(id, {
+          id, kind: kind === 'movie' ? 'film' : 'serie', title, year,
+          genres: genresOf(x.genre_ids.map(g => genreName.get(g)).filter(Boolean)),
+          overview: clip(x.overview, 280), poster: x.poster_path || undefined,
+          vote: Math.round(x.vote_average * 10) / 10, platforms: [plat],
+          url: `https://www.themoviedb.org/${kind}/${x.id}`,
+        });
+      }
+    }
+  }
+  return [...items.values()];
+}
+
 // ---------- Assemblage ----------
 const t0 = Date.now();
-const [films, shows] = await Promise.all([movies(), series()]);
+const [films, shows, cat] = await Promise.all([movies(), series(), catalog()]);
+writeFileSync(join(ROOT, 'data', 'catalog.json'), JSON.stringify({ generated: new Date().toISOString(), items: cat }));
+console.log(`Catalogue du tirage : ${cat.length} titres (${cat.filter(i => i.kind === 'film').length} films)`);
 const items = [...films, ...shows]
   .sort((a, b) => a.date.localeCompare(b.date) || b.popularity - a.popularity);
 const out = { generated: new Date().toISOString(), from: FROM, to: TO, items };
-mkdirSync(join(ROOT, 'data'), { recursive: true });
 writeFileSync(join(ROOT, 'data', 'releases.json'), JSON.stringify(out));
 const count = k => items.filter(i => i.platform === k).length;
 console.log(`${items.length} sorties du ${FROM} au ${TO} (${films.length} films, ${shows.length} séries) en ${Math.round((Date.now() - t0) / 1000)} s`);

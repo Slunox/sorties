@@ -4,16 +4,20 @@ Appli web (PWA) qui liste les prochaines sorties films et séries en France — 
 Disney+, Canal+, Apple TV, HBO Max, Paramount+, chaînes de télé — avec des filtres, et qui les ajoute à
 Google Agenda dans un agenda dédié. Un calendrier dans l’appli reprend les sorties ajoutées, à la date de
 sortie ou à une autre (une série sortie aux États-Unis le mois dernier, mise au jour où elle arrive en France).
+Un tirage au sort propose un film ou une série à regarder ce soir sur les plateformes, selon le type, les années
+et les genres ; ce qui est déjà vu est mis de côté.
 
 ## Fonctionnement
 
 Les sorties ne sont pas demandées par chaque visiteur : un script les rassemble chaque nuit dans
-`data/releases.json` (des 90 derniers jours aux 90 prochains), que l’appli lit. La clé TMDB reste ainsi secrète, et l'appli
+`data/releases.json` (de l'année passée à l'année qui vient), que l’appli lit. La clé TMDB reste ainsi secrète, et l'appli
 s'ouvre instantanément, même hors ligne.
 
 - **Films au cinéma** : TMDB, sorties en salle en France.
 - **Films en streaming** : TMDB, sorties « digitales » en France, avec leur plateforme.
 - **Séries** : nouvelles séries et nouvelles saisons, TMDB complété par le programme TVmaze.
+- **Catalogue du tirage** (`data/catalog.json`) : les films et séries les plus populaires disponibles en France
+  avec un abonnement à chaque plateforme suivie (TMDB). Chargé seulement à l'ouverture de l'onglet Tirage.
 
 ## Organisation du code
 
@@ -25,11 +29,13 @@ js/platforms.js          Plateformes suivies : libellé, couleur, reconnaissance
 js/calendar.js           Google Agenda : connexion, agenda dédié, ajout et retrait (ou lien prérempli)
 js/agenda.js             Calendrier de l'appli : sorties ajoutées et leur date, synchro avec Google
 js/calview.js            Vue « Mon calendrier » : mois, recherche, glisser-déposer, fenêtre d'ajout
+js/draw.js               Vue « Tirage » : filtres, tirage au sort, déjà vus
 js/config.js             Réglages : identifiant OAuth Google, nom de l'agenda
 js/util.js               Petites fonctions sans dépendance
 sw.js                    Service worker (mode hors ligne)
-data/releases.json       Les sorties (90 jours passés et 90 à venir), régénérées chaque nuit
-scripts/build-data.mjs   Préparation de data/releases.json depuis TMDB et TVmaze
+data/releases.json       Les sorties (un an passé et un an à venir), régénérées chaque nuit
+data/catalog.json        Le catalogue du tirage au sort, régénéré chaque nuit
+scripts/build-data.mjs   Préparation des deux fichiers de données depuis TMDB et TVmaze
 scripts/serve.mjs        Serveur local pour essayer l'appli
 .github/workflows/data.yml  Mise à jour nocturne des sorties
 GOOGLE.md                Mise en place de la connexion Google Agenda

@@ -4,6 +4,7 @@ import { esc, today, addDays, dayTitle, load, save, fold } from './util.js';
 import * as cal from './calendar.js';
 import * as agenda from './agenda.js';
 import { initCalendar, renderCalendar, openDialog } from './calview.js';
+import { initDraw, showDraw } from './draw.js';
 import { CONFIG } from './config.js';
 
 const $ = sel => document.querySelector(sel);
@@ -15,7 +16,7 @@ const short = iso => SHORT.format(new Date(iso + 'T12:00:00'));
 const DEFAULT_FILTERS = { type: 'all', when: 'upcoming', days: 30, platforms: [], genres: [], q: '', onlyAdded: false };
 let filters = { ...DEFAULT_FILTERS, ...load(K_FILTERS, {}), q: '', when: 'upcoming' };
 let data = null;
-let view = 'list'; // 'list' (les sorties) ou 'cal' (mon calendrier)
+let view = 'list'; // 'list' (les sorties), 'cal' (mon calendrier) ou 'draw' (tirage au sort)
 let open = null; // sortie dépliée
 let busy = new Set(); // sorties en cours d'ajout ou de retrait
 
@@ -68,7 +69,7 @@ function renderFilters() {
     .map(([v, l]) => `<button data-type="${v}" aria-pressed="${filters.type === v}">${l}</button>`).join('');
   $('#when').innerHTML = [['upcoming', 'À venir'], ['past', 'Déjà sortis']]
     .map(([v, l]) => `<button data-when="${v}" aria-pressed="${filters.when === v}">${l}</button>`).join('');
-  $('#days').innerHTML = [[7, '7 jours'], [30, '1 mois'], [90, '3 mois']]
+  $('#days').innerHTML = [[7, '7 jours'], [30, '1 mois'], [90, '3 mois'], [365, '1 an']]
     .map(([v, l]) => `<button data-days="${v}" aria-pressed="${filters.days === v}">${l}</button>`).join('');
   $('#platforms').innerHTML = PLATFORMS
     .map(p => `<button class="chip" data-platform="${p.key}" aria-pressed="${filters.platforms.includes(p.key)}" style="--c:${p.color}"><i></i>${esc(p.label)}</button>`).join('');
@@ -324,11 +325,12 @@ $('#frOnly').addEventListener('change', e => {
 function setView(v) {
   view = v;
   for (const b of document.querySelectorAll('#view [data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === v));
-  $('#filters').hidden = v === 'cal';
-  $('#searchbar').hidden = v === 'cal';
-  $('#list').hidden = v === 'cal';
+  $('#filters').hidden = v !== 'list';
+  $('#searchbar').hidden = v !== 'list';
+  $('#list').hidden = v !== 'list';
   $('#cal').hidden = v !== 'cal';
-  if (v === 'cal') renderCalendar(); else render();
+  $('#draw').hidden = v !== 'draw';
+  if (v === 'cal') renderCalendar(); else if (v === 'draw') showDraw(); else render();
   window.scrollTo(0, 0);
 }
 
@@ -359,8 +361,8 @@ addEventListener('scroll', () => {
   requestAnimationFrame(() => {
     ticking = false;
     const y = scrollY;
-    // Près du haut, en saisie dans la recherche, ou sur le calendrier : filtres visibles.
-    if (y < 80 || view === 'cal' || document.activeElement === $('#q')) { setCompact(false); lastY = y; return; }
+    // Près du haut, en saisie dans la recherche, ou hors de la liste : filtres visibles.
+    if (y < 80 || view !== 'list' || document.activeElement === $('#q')) { setCompact(false); lastY = y; return; }
     if (Math.abs(y - lastY) < 8) return; // petits mouvements du doigt : on ne bouge pas
     setCompact(y > lastY);
     lastY = y;
@@ -375,6 +377,7 @@ initCalendar({
   // Un glisser-déposer n'est pas un clic : impossible d'y ouvrir la fenêtre Google.
   needsClick: () => useGoogle() && !cal.isConnected(),
 });
+initDraw({ add: item => openDialog({ item, date: today() }) });
 renderAccount();
 cal.preload()?.catch(() => {});
 dataReady = loadData();
